@@ -90,12 +90,6 @@ li.item.dragging{transition:none;z-index:2;box-shadow:0 8px 24px var(--shadow);b
 .empty{color:var(--muted);text-align:center;padding:48px 0;line-height:1.5}
 .note{background:var(--soft);border-radius:12px;padding:10px 14px;font-size:.88rem;margin-top:14px}
 
-.wday{margin-top:22px}
-.wday h2{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:0 2px 6px;border-bottom:1px solid var(--ink);font-family:var(--display);font-weight:700;font-size:1.05rem;cursor:pointer}
-.wday h2 span{font-family:var(--body);font-weight:500;font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
-.wday .none{color:var(--muted);font-size:.9rem;padding:12px 2px}
-.wday li.item{min-height:48px}
-.wday .body{padding:9px 0}
 
 /* Listen + Notizen */
 .cards{display:flex;flex-direction:column;gap:8px;margin-top:20px}
@@ -231,3 +225,35 @@ div.goal{display:flex}
 .wait{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;border-radius:14px;padding:10px 14px;font-size:.92rem;box-shadow:inset 0 0 0 1.5px var(--line);color:var(--muted)}
 .wait small{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;font-weight:600}
 .sheet input#fHold{font-size:1rem;border-bottom:1px solid var(--line)}
+
+/* Wochenansicht */
+.wsum{background:var(--soft);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px;margin-top:6px}
+.wsumtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.wsumtop .when{font-size:.8rem;color:var(--muted);text-align:right}
+.wbars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:4px}
+.wbars button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:2px 0;font-size:.72rem;color:var(--muted)}
+.wbar{display:flex;align-items:flex-end;width:100%;height:44px;border-radius:8px;background:var(--line);overflow:hidden}
+.wbar i{display:block;width:100%;background:var(--ring);border-radius:8px}
+.wbars .now{color:var(--ink);font-weight:700}
+.wbars .now .wbar i{background:var(--ink)}
+.wbars .past{opacity:.5}
+.wn{font-variant-numeric:tabular-nums;min-height:1em}
+.wday{margin-top:10px;background:var(--soft);border-radius:18px;padding:6px 14px 8px;scroll-margin-top:12px}
+.wday.now{box-shadow:inset 0 0 0 2px var(--ink)}
+.wday.past{opacity:.6}
+.wday.empty{background:transparent;box-shadow:inset 0 0 0 1.5px var(--line)}
+.wday.empty.now{box-shadow:inset 0 0 0 2px var(--ink)}
+.whead{display:flex;align-items:center;gap:10px;min-height:46px}
+.wname{display:flex;align-items:baseline;gap:8px;text-align:left;flex:1;min-width:0}
+.wname b{font-family:var(--display);font-size:1.05rem}
+.wname span{font-size:.8rem;color:var(--muted);white-space:nowrap}
+.wmeta{font-size:.8rem;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.wadd{width:32px;height:32px;border-radius:50%;background:var(--bg);font-size:1.2rem;line-height:1;flex-shrink:0;display:grid;place-items:center}
+.wday.empty .wadd{background:var(--soft)}
+.wev{display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;padding:7px 0;font-size:.9rem;line-height:1.35;border-top:1px solid var(--line)}
+.wtag{flex-shrink:0;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:var(--ink);color:var(--bg)}
+.wday li.item{min-height:48px;background:transparent;border-bottom:0;border-top:1px solid var(--line)}
+.wday .body{padding:9px 0}
+.wday .spacer{display:none}
+.wdone summary{list-style:none;cursor:pointer;font-size:.8rem;color:var(--muted);padding:8px 0;border-top:1px solid var(--line)}
+.wdone summary::-webkit-details-marker{display:none}

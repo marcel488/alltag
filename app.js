@@ -513,15 +513,33 @@ function renderDay(){
   if(!open.length && !done.length){ $("#list").innerHTML = '<li class="empty">Nichts geplant.<br>Tipp auf + für ein neues To-do.</li>'; return; }
   $("#list").innerHTML = open.map(x => itemHTML(x, ui.sort==="manual")).join("") + done.map(x => itemHTML(x,false)).join("");
 }
+/* Wochenansicht: oben die Woche auf einen Blick, darunter ein Block pro Tag mit Fristen, Videos und To-dos. */
 function renderWeek(){
-  const mon = monday(ui.sel), t = today(); let h = "";
-  for(let i=0;i<7;i++){
-    const dk = addDays(mon,i), dd = parse(dk); const {open,done} = forDay(dk);
-    const rest = open.reduce((s,x) => s+(x.mins||0), 0);
-    h += `<section class="wday"><h2 data-k="${dk}">${WD[dd.getDay()]}${dk===t?" · heute":""} <span>${dd.getDate()}.${dd.getMonth()+1}.${rest?" · "+fmtMin(rest):""}</span></h2>`;
-    h += open.length||done.length ? `<ul class="list">${open.map(x => itemHTML(x,false)).join("")}${done.map(x => itemHTML(x,false)).join("")}</ul>` : `<div class="none">–</div>`;
-    h += "</section>";
-  }
+  const mon = monday(ui.sel), t = today();
+  const days = Array.from({length:7}, (_,i) => { const k = addDays(mon,i), f = forDay(k);
+    const ev = [
+      ...S.dates.filter(x => nextDate(x)===k).map(x => ({tag:"Frist", text:x.text, did:x.id})),
+      ...S.content.filter(x => cstage(x)!=="gepostet" && x.pub===k).map(x => ({tag:"Video", text:x.title+" erscheint · "+pct(x)+" %"})),
+      ...S.content.filter(x => cstage(x)==="aktiv" && x.due===k && x.pub!==k && nextStep(x)).map(x => ({tag:"Video", text:x.title+": "+nextStep(x).n})),
+      ...S.content.filter(x => cstage(x)==="gepostet" && x.posted===k).map(x => ({tag:"Gepostet", text:x.title})) ];
+    return { k, ...f, ev, mins:f.open.reduce((n,x) => n+(x.mins||0), 0) }; });
+  const open = days.reduce((n,d) => n+d.open.length, 0), done = days.reduce((n,d) => n+d.done.length, 0), all = open+done;
+  const mins = days.reduce((n,d) => n+d.mins, 0), max = Math.max(60, ...days.map(d => d.mins)), p = all ? Math.round(done/all*100) : 0;
+  let h = `<div class="wsum">
+      <div class="wsumtop"><span class="gtxt"><b>${p} %</b> erledigt</span><span class="when">${done} von ${all} To-dos${mins?" · noch "+fmtMin(mins):""}</span></div>
+      <span class="pbar"><i style="width:${p}%"></i></span>
+      <div class="wbars" role="group" aria-label="Auslastung pro Tag">${days.map(d => { const dd = parse(d.k);
+        return `<button data-jump="${d.k}" class="${d.k===t?"now":""}${d.k<t?" past":""}" aria-label="${WD[dd.getDay()]}: ${d.open.length} offen${d.mins?", "+fmtMin(d.mins):""}"><span class="wbar"><i style="height:${d.mins?Math.max(8,Math.round(d.mins/max*100)):0}%"></i></span><span class="wl">${WS[dd.getDay()]}</span><span class="wn">${d.open.length||(d.ev.length?"•":"")}</span></button>`; }).join("")}</div>
+    </div>`;
+  days.forEach(d => { const dd = parse(d.k), past = d.k<t, empty = !d.open.length && !d.done.length && !d.ev.length;
+    h += `<section class="wday${d.k===t?" now":""}${past?" past":""}${empty?" empty":""}" id="wd-${d.k}">
+      <div class="whead"><button class="wname" data-k="${d.k}"><b>${WD[dd.getDay()]}</b><span>${dd.getDate()}. ${MO[dd.getMonth()]}${d.k===t?" · heute":""}</span></button>
+        <span class="wmeta">${d.open.length ? d.open.length+" offen"+(d.mins?" · "+fmtMin(d.mins):"") : empty ? "frei" : d.done.length ? "alles erledigt" : ""}</span>
+        ${past?"":`<button class="wadd" data-addday="${d.k}" aria-label="To-do für ${WD[dd.getDay()]} hinzufügen">+</button>`}</div>
+      ${d.ev.map(e => `<${e.did?`button data-did="${e.did}"`:"div"} class="wev"><span class="wtag">${e.tag}</span><span>${esc(e.text)}</span></${e.did?"button":"div"}>`).join("")}
+      ${d.open.length ? `<ul class="list">${d.open.map(x => itemHTML(x,false)).join("")}</ul>` : ""}
+      ${d.done.length ? `<details class="wdone"><summary>${d.done.length} erledigt</summary><ul class="list">${d.done.map(x => itemHTML(x,false)).join("")}</ul></details>` : ""}
+    </section>`; });
   $("#weekView").innerHTML = h;
 }
 function toggleTodo(id){
@@ -539,9 +557,9 @@ function rollover(){
   old.forEach((x,i) => Object.assign(x, {day:t, order:o+i*10, carried:(x.carried||0)+1}));
   return true;
 }
-function todoSheet(x){
+function todoSheet(x, presetDay){
   const isNew = !x, t = today();
-  const f = { text:x?x.text:"", mins:x?x.mins||0:15, day:x?x.day:(ui.view==="day"?ui.sel:t), cat:x?x.cat||"":(ui.cat!=="all"?ui.cat:""), prio:x?x.prio||2:2 };
+  const f = { text:x?x.text:"", mins:x?x.mins||0:15, day:x?x.day:(presetDay||(ui.view==="day"?ui.sel:t)), cat:x?x.cat||"":(ui.cat!=="all"?ui.cat:""), prio:x?x.prio||2:2 };
   function draw(){
     const custom = f.day!==t && f.day!==addDays(t,1);
     openSheet(`
@@ -748,6 +766,10 @@ $("#tab-heute").addEventListener("click", e => {
   if(dc){ dateSheet(S.dates.find(x => x.id===dc.dataset.did)); return; }
   const r = e.target.closest("[data-ract]");
   if(r){ const id = r.closest("[data-rid]").dataset.rid; if(r.dataset.ract==="toggle") toggleRem(id); else remSheet(S.reminders.find(x => x.id===id)); return; }
+  const jp = e.target.closest("[data-jump]");
+  if(jp){ const el = document.getElementById("wd-"+jp.dataset.jump); if(el) el.scrollIntoView({behavior:"smooth", block:"start"}); return; }
+  const ad = e.target.closest("[data-addday]");
+  if(ad){ todoSheet(null, ad.dataset.addday); return; }
   const a = e.target.closest("[data-act]");
   if(a){ const id = a.closest("li").dataset.id; if(a.dataset.act==="toggle") toggleTodo(id); else todoSheet(S.todos.find(t => t.id===id)); return; }
   const fc = e.target.closest("[data-c]");
