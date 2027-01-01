@@ -5,10 +5,7 @@
   --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif;
   --body:"Figtree",-apple-system,"Segoe UI",Roboto,sans-serif;
   --tabh:58px;
-  color-scheme:light dark;
-}
-@media (prefers-color-scheme:dark){
-  :root{--bg:#111214; --ink:#f2f2f3; --muted:#8e9197; --line:#26282c; --soft:#1c1e21; --ring:#4a4d53; --danger:#ef6a5f; --due:#f0763f; --shadow:rgba(0,0,0,.5)}
+  color-scheme:light;
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
