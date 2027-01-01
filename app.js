@@ -145,7 +145,7 @@ async function sync(){
 function commit(){ persist(); render(); }
 function pref(k,v){ try { if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v); } catch(e){ return null; } }
 
-let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null, cview:pref("al_cview")||"jetzt", kopen:null };
+let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null, cview:pref("al_cview")||"jetzt", isort:pref("al_isort")||"best", kopen:null };
 
 function showMsg(t){ $("#msg").innerHTML = t ? `<div class="note">${esc(t)}</div>` : ""; }
 
@@ -290,6 +290,14 @@ function dateSheet(x){
 const STEPS = [{k:"skript",n:"Skript"},{k:"vorb",n:"Vorbereitung"},{k:"dreh",n:"Dreh"},{k:"schnitt",n:"Schnitt"},{k:"post",n:"Posten"}];
 const WIP = 3;
 const POTS = [{v:3,n:"Stark"},{v:2,n:"Gut"},{v:1,n:"Okay"}];
+const EFFS = [{v:1,n:"Wenig"},{v:2,n:"Mittel"},{v:3,n:"Viel"}];
+const pct = x => cstage(x)==="gepostet" ? 100 : Math.round(STEPS.filter(s => csteps(x)[s.k]).length/STEPS.length*100);
+const sundays = () => { const s = addDays(monday(today()),6); return [0,7,14,21].map(n => addDays(s,n)); };
+const slotOf = x => x.pub ? addDays(monday(x.pub),6) : "";
+/* Beste zuerst: viel Potenzial bei wenig Aufwand */
+const ISORT = { best:(a,b) => ((b.pot||2)*2-(b.effort||2))-((a.pot||2)*2-(a.effort||2)) || (a.effort||2)-(b.effort||2),
+                pot:(a,b) => (b.pot||2)-(a.pot||2) || (a.effort||2)-(b.effort||2),
+                eff:(a,b) => (a.effort||2)-(b.effort||2) || (b.pot||2)-(a.pot||2) };
 const cstage = x => x.stage || (x.status==="gepostet" ? "gepostet" : x.status && x.status!=="idee" ? "aktiv" : "idee");
 const csteps = x => x.steps || {};
 const nextStep = x => STEPS.find(s => !csteps(x)[s.k]);
@@ -307,15 +315,32 @@ function renderContent(){
   document.querySelectorAll("[data-cv]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cv===ui.cview));
   const el = $("#cView");
   const act = S.content.filter(x => cstage(x)==="aktiv").sort((a,b) => (a.due||"9999").localeCompare(b.due||"9999") || (a.created||0)-(b.created||0));
-  const ideas = S.content.filter(x => cstage(x)==="idee").sort((a,b) => (b.pot||2)-(a.pot||2) || (b.created||0)-(a.created||0));
+  const ideas = S.content.filter(x => cstage(x)==="idee").sort((a,b) => (ISORT[ui.cview==="ideen"?ui.isort:"best"]||ISORT.best)(a,b) || (b.created||0)-(a.created||0));
   const done = S.content.filter(x => cstage(x)==="gepostet").sort((a,b) => (b.posted||"").localeCompare(a.posted||""));
-  const ideaRow = x => `<li class="item" data-cid="${x.id}"><button class="body" data-cact="edit"><span class="txt">${esc(x.title)}</span><span class="meta"><span class="pot" aria-label="Potenzial ${x.pot||2} von 3">${dots(x.pot||2)}</span>${x.serie?" · "+esc(x.serie):""}</span></button><button class="go" data-cact="start">Starten</button></li>`;
+  const ideaRow = x => `<li class="item" data-cid="${x.id}"><button class="body" data-cact="edit"><span class="txt">${esc(x.title)}</span><span class="meta">Potenzial <span class="pot" aria-label="${x.pot||2} von 3">${dots(x.pot||2)}</span> · Aufwand <span class="pot" aria-label="${x.effort||2} von 3">${dots(x.effort||2)}</span>${x.pub?" · geplant "+fmtDay(x.pub):""}</span></button><button class="go" data-cact="start">Starten</button></li>`;
   if(ui.cview==="ideen"){
     el.innerHTML = `<form class="addrow" id="iAdd"><input id="lInput" type="text" placeholder="Neue Idee festhalten" autocomplete="off" enterkeyhint="done" aria-label="Neue Idee"><button type="submit">Hinzu</button></form>
-      <div class="sum"><span>${ideas.length} Ideen · stärkste zuerst</span><span></span></div>
+      <div class="sortrow sec2">Sortieren<div class="seg" role="group" aria-label="Sortierung">${[["best","Beste"],["pot","Potenzial"],["eff","Aufwand"]].map(([k,n]) => `<button data-isort="${k}" aria-pressed="${ui.isort===k}">${n}</button>`).join("")}</div></div>
+      <div class="sum"><span>${ideas.length} Ideen · ${ui.isort==="eff"?"wenig Aufwand zuerst":ui.isort==="pot"?"größtes Potenzial zuerst":"viel Potenzial bei wenig Aufwand zuerst"}</span><span></span></div>
       <ul class="list">${ideas.map(ideaRow).join("") || '<li class="empty">Noch keine Idee. Schreib die erste oben rein.</li>'}</ul>`;
     $("#iAdd").onsubmit = e => { e.preventDefault(); const v = $("#lInput").value.trim(); if(!v) return;
       $("#lInput").value = ""; S.content.push({id:uid(), title:v, stage:"idee", pot:2, created:Date.now()}); commit(); $("#lInput").focus(); };
+    return;
+  }
+  if(ui.cview==="plan"){
+    const suns = sundays(), all = S.content.filter(x => slotOf(x));
+    const slots = suns.map(d => ({d, vids:all.filter(x => slotOf(x)===d)}));
+    const total = Math.round(slots.reduce((n,s) => n + (s.vids.length ? Math.max(...s.vids.map(pct)) : 0), 0)/slots.length);
+    const ready = slots.filter(s => s.vids.some(x => pct(x)>=80)).length;
+    const dd = d => { const n = Math.round((parse(d)-parse(today()))/864e5); return n===0 ? "heute" : n===1 ? "morgen" : "in "+n+" Tagen"; };
+    el.innerHTML = `<div class="goal"><span class="lbl">Nächste 4 Sonntage</span>
+        <span class="gtxt"><b>${total} %</b> fertig</span>
+        <span class="pbar"><i style="width:${total}%"></i></span>
+        <span class="when">${slots.filter(s => s.vids.length).length} von 4 Sonntagen belegt · ${ready} ${ready===1?"Video":"Videos"} fertig oder nur noch zu posten</span></div>
+      ${slots.map(s => `<div class="slot"><div class="remhead"><span class="lbl">So ${parse(s.d).getDate()}. ${MO[parse(s.d).getMonth()]}</span><span class="when">${dd(s.d)}</span></div>
+        ${s.vids.map(x => { const p = pct(x), ns = nextStep(x), st = cstage(x);
+          return `<button class="pv" data-cid="${x.id}" data-cact="edit"><span class="pvt"><span class="txt">${esc(x.title)}</span><b>${p} %</b></span><span class="pbar"><i style="width:${p}%"></i></span><span class="meta">${st==="gepostet"?"Gepostet":st==="idee"?"Noch nicht gestartet":"Nächster Schritt: "+(ns?ns.n:"–")}</span></button>`; }).join("")
+          || `<button class="free" data-slot="${s.d}">Frei – Video einplanen</button>`}</div>`).join("")}`;
     return;
   }
   if(ui.cview==="wissen"){
@@ -363,8 +388,8 @@ function doStep(x){
   commit();
 }
 function contentSheet(x, planning){
-  const f = x ? { title:x.title, serie:x.serie||"", pot:x.pot||2, stage:cstage(x), steps:{...csteps(x)}, due:x.due||"", note:x.note||"", views:x.views??"", posted:x.posted||"" }
-              : { title:"", serie:"", pot:2, stage:"idee", steps:{}, due:"", note:"", views:"", posted:"" };
+  const f = x ? { title:x.title, serie:x.serie||"", pot:x.pot||2, effort:x.effort||2, pub:x.pub||"", stage:cstage(x), steps:{...csteps(x)}, due:x.due||"", note:x.note||"", views:x.views??"", posted:x.posted||"" }
+              : { title:"", serie:"", pot:2, effort:2, pub:"", stage:"idee", steps:{}, due:"", note:"", views:"", posted:"" };
   const t = today();
   function draw(){
     const ns = STEPS.find(s => !f.steps[s.k]);
@@ -381,6 +406,8 @@ function contentSheet(x, planning){
       </div></div>`:""}
       ${f.stage==="gepostet"?`<div><div class="lbl">Views nach 48 Stunden</div><input type="text" inputmode="numeric" id="fViews" placeholder="z. B. 12000" value="${esc(f.views)}" autocomplete="off"></div>`:""}
       ${f.stage==="idee"?`<div><div class="lbl">Potenzial</div><div class="chips">${POTS.map(p => `<button type="button" class="chip" data-pot="${p.v}" aria-pressed="${f.pot===p.v}">${p.n}</button>`).join("")}</div></div>`:""}
+      ${f.stage!=="gepostet"?`<div><div class="lbl">Aufwand</div><div class="chips">${EFFS.map(p => `<button type="button" class="chip" data-eff="${p.v}" aria-pressed="${f.effort===p.v}">${p.n}</button>`).join("")}</div></div>
+      <div><div class="lbl">Erscheint am Sonntag</div><div class="chips">${sundays().map(d => `<button type="button" class="chip" data-pub="${d}" aria-pressed="${f.pub===d}">${parse(d).getDate()}.${parse(d).getMonth()+1}.</button>`).join("")}<button type="button" class="chip" data-pub="" aria-pressed="${!f.pub}">Offen</button></div></div>`:""}
       <div><div class="lbl">Serie</div><input type="text" id="fSerie" placeholder="optional, z. B. Dubiose Wege" value="${esc(f.serie)}" autocomplete="off"></div>
       <div><div class="lbl">Notiz</div><textarea id="fNoteC" class="short" placeholder="Hook, Ort, was du brauchst …" aria-label="Notiz">${esc(f.note)}</textarea></div>
       <div class="row">${x?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">${x?"Speichern":"Hinzufügen"}</button></div>`,
@@ -390,6 +417,8 @@ function contentSheet(x, planning){
       host.querySelectorAll("[data-stg]").forEach(b => b.onclick = () => { f.stage = b.dataset.stg; keep(); });
       host.querySelectorAll("[data-stp]").forEach(b => b.onclick = () => { f.steps[b.dataset.stp] = !f.steps[b.dataset.stp]; keep(); });
       host.querySelectorAll("[data-pot]").forEach(b => b.onclick = () => { f.pot = +b.dataset.pot; keep(); });
+      host.querySelectorAll("[data-eff]").forEach(b => b.onclick = () => { f.effort = +b.dataset.eff; keep(); });
+      host.querySelectorAll("[data-pub]").forEach(b => b.onclick = () => { f.pub = b.dataset.pub; keep(); });
       host.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { f.due = b.dataset.d; keep(); });
       if($("#fDate")) $("#fDate").onchange = e => { f.due = e.target.value; keep(); };
       if($("#fDel")) $("#fDel").onclick = () => { S.content = S.content.filter(c => c.id!==x.id); closeSheet(); commit(); };
@@ -401,7 +430,7 @@ function contentSheet(x, planning){
       const others = S.content.filter(c => cstage(c)==="aktiv" && (!x || c.id!==x.id)).length;
       if(f.stage==="aktiv" && others>=WIP){ f.stage = x ? cstage(x) : "idee"; }
       const views = String(f.views).replace(/\D/g,"");
-      const v = { title, serie:f.serie.trim(), pot:f.pot, stage:f.stage, steps:f.steps, due:f.stage==="aktiv"?f.due:"", note:f.note.trim(),
+      const v = { title, serie:f.serie.trim(), pot:f.pot, effort:f.effort, pub:f.pub, stage:f.stage, steps:f.steps, due:f.stage==="aktiv"?f.due:"", note:f.note.trim(),
                   posted:f.stage==="gepostet" ? (f.posted||t) : "", views:f.stage==="gepostet" && views ? +views : null };
       if(f.stage==="gepostet") v.steps = Object.fromEntries(STEPS.map(s => [s.k,true]));
       if(x){ const y = S.content.find(c => c.id===x.id); if(y) Object.assign(y, v); }
@@ -410,6 +439,12 @@ function contentSheet(x, planning){
     });
   }
   draw(); if(!x) focusSoon("#fText");
+}
+function planSheet(day){
+  const free = S.content.filter(x => cstage(x)!=="gepostet" && !x.pub).sort((a,b) => (cstage(a)==="aktiv"?0:1)-(cstage(b)==="aktiv"?0:1) || pct(b)-pct(a) || ISORT.best(a,b)).slice(0,8);
+  openSheet(`<h2>Video für So ${parse(day).getDate()}. ${MO[parse(day).getMonth()]}</h2><p>Angefangene Videos zuerst, danach deine besten Ideen.</p>
+    <ul class="list">${free.map(x => `<li class="item"><button type="button" class="body" data-pick="${x.id}"><span class="txt">${esc(x.title)}</span><span class="meta">${cstage(x)==="aktiv" ? pct(x)+" % fertig" : "Idee · Potenzial "+dots(x.pot||2)+" · Aufwand "+dots(x.effort||2)}</span></button></li>`).join("") || '<li class="hint">Kein freies Video. Leg zuerst eine Idee an.</li>'}</ul>`,
+  host => host.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { const x = S.content.find(c => c.id===b.dataset.pick); if(x) x.pub = day; closeSheet(); commit(); }), () => closeSheet());
 }
 function goalSheet(){
   openSheet(`<h2>Wochenziel</h2><p>Wie viele moe.haa-Videos willst du pro Woche posten? Lieber ein Ziel, das du sicher schaffst – die Serie zählt mehr als die Zahl.</p>
@@ -732,6 +767,10 @@ $("#tab-content").addEventListener("click", e => {
   const ka = e.target.closest("[data-kact]");
   if(ka){ const k = S.know.find(k => k.id===ka.closest("[data-kid]").dataset.kid); const [si,ii] = ka.dataset.kact.split(".").map(Number);
     const it = k && k.sections[si] && k.sections[si].items[ii]; if(it){ it.done = !it.done; ui.kopen = k.id; commit(); } return; }
+  const is = e.target.closest("[data-isort]");
+  if(is){ ui.isort = is.dataset.isort; pref("al_isort", ui.isort); render(); return; }
+  const sl = e.target.closest("[data-slot]");
+  if(sl){ planSheet(sl.dataset.slot); return; }
   const a = e.target.closest("[data-cact]"); if(!a) return;
   const x = S.content.find(c => c.id===a.closest("[data-cid]").dataset.cid); if(!x) return;
   if(a.dataset.cact==="edit") contentSheet(x);
