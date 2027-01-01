@@ -1,5 +1,5 @@
 /* Offline-Hülle: erst Netz (damit Updates sofort ankommen), sonst Cache. */
-const CACHE = "alltag-v1";
+const CACHE = "alltag-v2";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
@@ -8,8 +8,10 @@ self.addEventListener("activate", e => {
 });
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
+  /* Eigene Dateien immer frisch beim Server anfragen, damit Updates sofort ankommen. */
+  const sameOrigin = new URL(e.request.url).origin === location.origin;
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, sameOrigin ? { cache: "no-cache" } : {}).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match("index.html")))
