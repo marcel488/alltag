@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Alltag</title>
+<meta name="claude:search" content="Alltag ist eine persönliche Tages-App mit vier Bereichen: tägliche Reminder zum Abhaken ganz oben, To-dos mit Tages- und Wochenansicht, frei anlegbare Listen und Notizen. Man trägt Einträge ein, hakt sie ab und sortiert sie. Schlichte schwarz-weiße Handy-Oberfläche mit Tab-Leiste unten, auch als Tagesplaner, Habit-Tracker oder To-do-App bekannt.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Alltag">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Figtree:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main class="wrap">
+  <!-- HEUTE -->
+  <section id="tab-heute" class="tab">
+    <div class="top">
+      <div class="date"><h1 id="title">Heute</h1><p id="sub"></p></div>
+      <div class="topr">
+        <div class="seg" role="group" aria-label="Ansicht">
+          <button id="vDay" aria-pressed="true">Tag</button>
+          <button id="vWeek" aria-pressed="false">Woche</button>
+        </div>
+        <button class="icon" id="settings" aria-label="Einstellungen">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="rem">
+      <div class="remhead"><span class="lbl">Jeden Tag</span><button id="remAdd" class="link">+ Reminder</button></div>
+      <div class="remgrid" id="rems"></div>
+    </div>
+
+    <div class="week">
+      <button class="arrow" id="prev" aria-label="Vorige Woche">‹</button>
+      <div class="days" id="days"></div>
+      <button class="arrow" id="next" aria-label="Nächste Woche">›</button>
+    </div>
+
+    <div class="bar">
+      <div class="scroll" id="filters"></div>
+      <div class="sortrow">Sortieren
+        <div class="seg" role="group" aria-label="Sortierung">
+          <button data-s="manual">Eigene</button>
+          <button data-s="prio">Wichtigkeit</button>
+          <button data-s="time">Dauer</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="dayView">
+      <div class="sum"><span id="sumL"></span><span id="sumR"></span></div>
+      <ul class="list" id="list"></ul>
+    </div>
+    <div id="weekView" hidden></div>
+  </section>
+
+  <!-- LISTEN -->
+  <section id="tab-listen" class="tab" hidden>
+    <div id="listsHome">
+      <div class="top"><div class="date"><h1>Listen</h1><p>Einkauf, Ideen, Packliste – was du brauchst.</p></div></div>
+      <div id="listCards" class="cards"></div>
+    </div>
+    <div id="listDetail" hidden></div>
+  </section>
+
+  <!-- NOTIZEN -->
+  <section id="tab-notizen" class="tab" hidden>
+    <div class="top"><div class="date"><h1>Notizen</h1><p>Schnell festhalten, später sortieren.</p></div></div>
+    <div id="noteCards" class="cards"></div>
+  </section>
+
+  <div id="msg"></div>
+</main>
+
+<button class="fab" id="add" aria-label="Hinzufügen">+</button>
+
+<nav class="tabs" aria-label="Bereiche">
+  <button data-tab="heute" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.4l2.5 2.5 4.9-5.3"/></svg>
+    <span>Heute</span><i class="badge" id="bHeute" hidden></i>
+  </button>
+  <button data-tab="listen" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg>
+    <span>Listen</span>
+  </button>
+  <button data-tab="notizen" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9l4 4V20.5H6z"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+    <span>Notizen</span>
+  </button>
+</nav>
+
+<div id="sheetHost"></div>
+<script src="app.js"></script>
+</body>
+</html>
