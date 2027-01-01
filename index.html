@@ -36,9 +36,19 @@
       </div>
     </div>
 
+    <div class="focus">
+      <div class="remhead"><span class="lbl" id="focusLbl">Fokus</span><button id="focusAdd" class="link">+ Ziel</button></div>
+      <ul class="list" id="focus"></ul>
+    </div>
+
     <div class="rem">
       <div class="remhead"><span class="lbl">Jeden Tag</span><button id="remAdd" class="link">+ Reminder</button></div>
       <div class="remgrid" id="rems"></div>
+    </div>
+
+    <div class="rem">
+      <div class="remhead"><span class="lbl">Demnächst</span><button id="dateAdd" class="link">+ Frist</button></div>
+      <div class="scroll" id="dates"></div>
     </div>
 
     <div class="week">
@@ -65,6 +75,13 @@
     <div id="weekView" hidden></div>
   </section>
 
+  <!-- CONTENT -->
+  <section id="tab-content" class="tab" hidden>
+    <div class="top"><div class="date"><h1>Content</h1><p>Von der Idee bis zum Post. Tipp auf den Stand, um weiterzuschalten.</p></div></div>
+    <div class="bar"><div class="scroll" id="cFilters"></div></div>
+    <div id="cCards" class="cards"></div>
+  </section>
+
   <!-- LISTEN -->
   <section id="tab-listen" class="tab" hidden>
     <div id="listsHome">
@@ -89,6 +106,10 @@
   <button data-tab="heute" aria-pressed="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.4l2.5 2.5 4.9-5.3"/></svg>
     <span>Heute</span><i class="badge" id="bHeute" hidden></i>
+  </button>
+  <button data-tab="content" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M10.2 9.3v5.4l4.6-2.7z"/></svg>
+    <span>Content</span>
   </button>
   <button data-tab="listen" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg>

@@ -1,5 +1,5 @@
-/* Alltag – in Claude liegen die Daten in der Artefakt-Datenbank (ein Dokument pro Eintrag),
-   außerhalb von Claude lokal im Browser (localStorage). */
+/* Alltag – die Daten liegen lokal auf dem Gerät (localStorage) und werden, wenn ein Zugangsschlüssel
+   hinterlegt ist, mit einer Datei in einem privaten GitHub-Repo abgeglichen. */
 const $ = s => document.querySelector(s);
 const WD = ["Sonntag","Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag"];
 const WS = ["So","Mo","Di","Mi","Do","Fr","Sa"];
@@ -24,79 +24,128 @@ const checkSvg = '<svg viewBox="0 0 14 14" fill="none"><path d="M3 7.4l2.6 2.6L1
 
 /* ---------- Daten ---------- */
 const KEY = "alltag_v1";
-const remote = !!(window.claude && window.claude.use);
-function fresh(){
-  return { v:1, todos:[], reminders: remote ? [] : [{id:uid(), text:"Dehnen", time:"", days:[0,1,2,3,4,5,6]}], remDone:{}, lists:[], notes:[] };
-}
-function normalize(d){
-  const f = fresh();
-  if(!d || typeof d!=="object") return f;
-  return { v:1,
-    todos: Array.isArray(d.todos) ? d.todos : [],
-    reminders: Array.isArray(d.reminders) ? d.reminders : f.reminders,
-    remDone: d.remDone && typeof d.remDone==="object" ? d.remDone : {},
-    lists: Array.isArray(d.lists) ? d.lists : [],
-    notes: Array.isArray(d.notes) ? d.notes : [] };
+const COLS = ["todos","reminders","lists","notes","focus","content","dates"];
+const obj = o => o && typeof o==="object" && !Array.isArray(o) ? o : {};
+function blank(){ const d = { v:2, remDone:{}, meta:{}, tomb:{} }; COLS.forEach(c => d[c] = []); return d; }
+function fresh(){ const d = blank(); d.reminders.push({id:"dehnen", text:"Dehnen", time:"", days:[0,1,2,3,4,5,6]}); return d; }
+function normalize(d, isRemote){
+  if(!d || typeof d!=="object") return isRemote ? blank() : fresh();
+  const o = blank();
+  COLS.forEach(c => { if(Array.isArray(d[c])) o[c] = d[c].filter(x => x && x.id); });
+  o.remDone = obj(d.remDone); o.meta = obj(d.meta); o.tomb = obj(d.tomb);
+  if(!isRemote){ /* der mitgelieferte Reminder bekommt eine feste Kennung, damit er auf zwei Geräten nicht doppelt entsteht */
+    const old = o.reminders.find(r => r.text==="Dehnen" && r.id!=="dehnen");
+    if(old && !o.reminders.some(r => r.id==="dehnen")){
+      for(const k in o.remDone) if(o.remDone[k][old.id]){ delete o.remDone[k][old.id]; o.remDone[k].dehnen = 1; }
+      old.id = "dehnen";
+    }
+  }
+  return o;
 }
 let storageOk = true;
 function load(){
   try { const raw = localStorage.getItem(KEY); return raw ? normalize(JSON.parse(raw)) : fresh(); }
   catch(e){ storageOk = false; return fresh(); }
 }
-let S = remote ? fresh() : load();
-let db = null, loaded = !remote, rolled = false;
-const shadow = { todos:{}, reminders:{}, lists:{}, notes:{}, remdone:{} };
-const seen = new Set(), queue = {};
-let pending = 0;
-function current(c){
+let S = load();
+
+/* Jeder Eintrag bekommt beim Ändern einen Zeitstempel (meta), Gelöschtes einen Grabstein (tomb).
+   Damit lassen sich zwei Stände Eintrag für Eintrag zusammenführen: der neuere gewinnt. */
+function flat(d){
   const m = {};
-  if(c==="remdone"){ for(const k in S.remDone) if(Object.keys(S.remDone[k]).length) m[k] = JSON.stringify({ids:S.remDone[k]}); }
-  else S[c].forEach(x => { const {id,...r} = x; m[id] = JSON.stringify(r); });
+  COLS.forEach(c => d[c].forEach(x => m[c+"/"+x.id] = JSON.stringify(x)));
+  for(const k in d.remDone) m["remdone/"+k] = JSON.stringify(d.remDone[k]);
   return m;
 }
-function write(path, fn){
-  pending++;
-  queue[path] = (queue[path] || Promise.resolve()).then(fn).catch(() => showMsg("Speichern hat nicht geklappt. Versuch es gleich nochmal.")).then(() => { pending--; });
+let shadow = flat(S);
+function stamp(){
+  const cur = flat(S), now = Date.now();
+  for(const k in cur) if(cur[k]!==shadow[k]){ S.meta[k] = now; delete S.tomb[k]; }
+  for(const k in shadow) if(!(k in cur)){ S.tomb[k] = now; delete S.meta[k]; }
+  shadow = cur;
 }
-function push(){
-  for(const c in shadow){
-    const cur = current(c), old = shadow[c], col = db.collection(c);
-    for(const id in cur) if(cur[id]!==old[id]){ const data = JSON.parse(cur[id]); write(c+"/"+id, () => col.doc(id).set(data)); }
-    for(const id in old) if(!(id in cur)) write(c+"/"+id, () => col.doc(id).delete());
-    shadow[c] = cur;
+function merge(A, B){
+  const out = blank(), af = flat(A), bf = flat(B), cut = Date.now()-90*864e5;
+  const keys = new Set([...Object.keys(af), ...Object.keys(bf), ...Object.keys(A.tomb), ...Object.keys(B.tomb)]);
+  for(const k of keys){
+    const c = [];
+    if(k in af) c.push([A.meta[k]||0, 1, af[k]]);
+    if(k in bf) c.push([B.meta[k]||0, 1, bf[k]]);
+    if(A.tomb[k]) c.push([A.tomb[k], 0, ""]);
+    if(B.tomb[k]) c.push([B.tomb[k], 0, ""]);
+    c.sort((x,y) => y[0]-x[0] || y[1]-x[1] || (x[2]<y[2] ? -1 : x[2]>y[2] ? 1 : 0));
+    const [u, alive, json] = c[0];
+    if(!alive){ if(u>cut) out.tomb[k] = u; continue; }
+    const i = k.indexOf("/"), col = k.slice(0,i), id = k.slice(i+1);
+    if(col==="remdone") out.remDone[id] = JSON.parse(json);
+    else if(COLS.includes(col)) out[col].push(JSON.parse(json));
+    else continue;
+    if(u) out.meta[k] = u;
   }
+  return out;
 }
-function persist(){
-  if(remote){ if(db && loaded) push(); else showMsg("Lädt noch – einen Moment."); return; }
+const sorted = o => Object.keys(o).sort().map(k => [k, o[k]]);
+const canon = d => JSON.stringify([sorted(flat(d)), sorted(d.meta), sorted(d.tomb)]);
+
+function saveLocal(){
   try { localStorage.setItem(KEY, JSON.stringify(S)); storageOk = true; }
   catch(e){ storageOk = false; }
   showMsg(storageOk ? "" : "Speichern klappt gerade nicht – deine Änderungen gehen beim Schließen verloren.");
 }
+let syncTimer = 0;
+function persist(){ stamp(); saveLocal(); clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
 function softRender(){
   if(drag) return;
   const i = $("#lInput"), had = i && document.activeElement===i, v = i ? i.value : "";
   render();
-  const j = $("#lInput"); if(j && v){ j.value = v; } if(j && had) j.focus();
+  const j = $("#lInput"); if(j && v) j.value = v; if(j && had) j.focus();
 }
-async function connect(){
-  db = await window.claude.use("db");
-  if(!db){ loaded = true; render(); showMsg("Alltag lässt sich nur in Claude öffnen und speichern."); return; }
-  const timer = setTimeout(() => showMsg("Lädt gerade nicht. Prüf deine Verbindung."), 10000);
-  Object.keys(shadow).forEach(c => db.collection(c).onSnapshot(snap => {
-    const docs = snap.docs.map(d => ({ ...JSON.parse(JSON.stringify(d.data())), id:d.id }));
-    if(c==="remdone"){ S.remDone = {}; docs.forEach(d => S.remDone[d.id] = d.ids || {}); } else S[c] = docs;
-    shadow[c] = current(c);
-    seen.add(c);
-    if(seen.size===5 && !loaded){ loaded = true; clearTimeout(timer); showMsg(""); }
-    if(c==="todos" && !(snap.metadata && snap.metadata.fromCache)) rolled = true;
-    if(rolled && loaded && !pending && rollover()) push();
-    softRender();
-  }, () => { clearTimeout(timer); loaded = true; render(); showMsg("Alltag ist gerade nicht erreichbar."); }));
+
+/* ---------- Abgleich über ein privates GitHub-Repo ---------- */
+const GH = { owner:"marcel488", repo:"alltag-daten", path:"data.json" };
+const enc = s => { const b = new TextEncoder().encode(s); let bin = ""; for(let i=0;i<b.length;i+=0x8000) bin += String.fromCharCode.apply(null, b.subarray(i,i+0x8000)); return btoa(bin); };
+const dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,"")), c => c.charCodeAt(0)));
+let syncing = false, syncAgain = false, syncState = "off", syncAt = 0;
+function setSync(st){ syncState = st; if(st==="ok") syncAt = Date.now(); const b = $("#settings"); if(b) b.classList.toggle("warn", st==="auth" || st==="err"); const el = $("#syncMsg"); if(el) el.textContent = syncText(); }
+function syncText(){
+  return syncState==="off" ? "Nicht verbunden – die Daten liegen nur auf diesem Gerät."
+    : syncState==="busy" ? "Gleicht gerade ab …"
+    : syncState==="auth" ? "Der Zugangsschlüssel wird nicht angenommen. Prüf ihn oder erstell einen neuen."
+    : syncState==="err" ? "Abgleich gerade nicht möglich (kein Netz?). Es wird automatisch wieder versucht."
+    : "Verbunden – zuletzt abgeglichen um "+pad(new Date(syncAt).getHours())+":"+pad(new Date(syncAt).getMinutes())+" Uhr.";
+}
+async function sync(){
+  const tok = pref("alltag_token"); if(!tok){ setSync("off"); return; }
+  if(syncing){ syncAgain = true; return; }
+  syncing = true; setSync("busy");
+  try {
+    const url = `https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${GH.path}`;
+    const h = { Authorization:"Bearer "+tok, Accept:"application/vnd.github+json", "X-GitHub-Api-Version":"2022-11-28" };
+    let done = false;
+    for(let n=0; n<3 && !done; n++){
+      const r = await fetch(url, { headers:h, cache:"no-store" });
+      let remote = null, sha;
+      if(r.status===200){ const j = await r.json(); sha = j.sha; remote = normalize(JSON.parse(dec(j.content)), true); }
+      else if(r.status===401 || r.status===403) throw new Error("auth");
+      else if(r.status!==404) throw new Error("http");
+      stamp();
+      const merged = remote ? merge(S, remote) : S;
+      if(canon(merged)!==canon(S)){ S = merged; shadow = flat(S); saveLocal(); softRender(); }
+      if(remote && canon(merged)===canon(remote)){ done = true; break; }
+      const p = await fetch(url, { method:"PUT", headers:h, body:JSON.stringify({ message:"Alltag-Abgleich", content:enc(JSON.stringify(S, null, 1)), sha }) });
+      if(p.ok) done = true;
+      else if(p.status===401 || p.status===403 || p.status===404) throw new Error("auth");
+      else if(p.status!==409 && p.status!==422) throw new Error("http");
+    }
+    setSync(done ? "ok" : "err");
+  } catch(e){ setSync(e.message==="auth" ? "auth" : "err"); }
+  syncing = false;
+  if(syncAgain){ syncAgain = false; sync(); }
 }
 function commit(){ persist(); render(); }
 function pref(k,v){ try { if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v); } catch(e){ return null; } }
 
-let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null };
+let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null, cstat:pref("al_cstat")||"offen" };
 
 function showMsg(t){ $("#msg").innerHTML = t ? `<div class="note">${esc(t)}</div>` : ""; }
 
@@ -170,6 +219,124 @@ function remSheet(r){
   draw(); if(isNew) focusSoon("#fText");
 }
 
+/* ---------- Wochenfokus ---------- */
+function renderFocus(){
+  const wk = monday(today());
+  const fs = S.focus.filter(f => f.week===wk).sort((a,b) => (a.created||0)-(b.created||0));
+  $("#focusLbl").textContent = "Fokus · KW "+isoWeek(parse(wk));
+  $("#focusAdd").hidden = fs.length>=3;
+  $("#focus").innerHTML = fs.length ? fs.map(f => `<li class="item${f.done?" done":""}" data-fid="${f.id}">
+      <button class="check" data-fact="toggle" aria-label="${f.done?"Wieder öffnen":"Geschafft"}">${checkSvg}</button>
+      <button class="body" data-fact="edit"><span class="txt">${esc(f.text)}</span></button></li>`).join("")
+    : '<li class="hint">Was soll diese Woche auf jeden Fall passieren? Bis zu drei Ziele.</li>';
+}
+function focusSheet(x){
+  openSheet(`<h2>${x?"Wochenziel":"Neues Wochenziel"}</h2>
+    <input type="text" id="fText" placeholder="z. B. 3 Videos drehen" value="${x?esc(x.text):""}" autocomplete="off" enterkeyhint="done">
+    <div class="row">${x?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">${x?"Speichern":"Hinzufügen"}</button></div>`,
+  () => { if($("#fDel")) $("#fDel").onclick = () => { S.focus = S.focus.filter(f => f.id!==x.id); closeSheet(); commit(); }; },
+  () => {
+    const text = $("#fText").value.trim(); if(!text){ $("#fText").focus(); return; }
+    if(x){ const y = S.focus.find(f => f.id===x.id); if(y) y.text = text; }
+    else S.focus.push({id:uid(), week:monday(today()), text, done:false, created:Date.now()});
+    closeSheet(); commit();
+  });
+  if(!x) focusSoon("#fText");
+}
+
+/* ---------- Fristen & Countdowns ---------- */
+function nextDate(x){
+  if(!x.yearly) return x.date;
+  const t = today(), md = x.date.slice(4);
+  const k = t.slice(0,4)+md;
+  return k>=t ? k : (+t.slice(0,4)+1)+md;
+}
+const daysTo = k => Math.round((parse(k)-parse(today()))/864e5);
+function renderDates(){
+  const ds = S.dates.map(x => ({x, n:daysTo(nextDate(x))})).filter(d => d.n>=0).sort((a,b) => a.n-b.n);
+  $("#dates").innerHTML = ds.length ? ds.map(({x,n}) => { const d = parse(nextDate(x));
+    return `<button class="dchip${n<=3?" soon":""}" data-did="${x.id}"><b>${n===0?"Heute":n===1?"Morgen":n+" Tage"}</b><span>${esc(x.text)}</span><i>${d.getDate()}.${d.getMonth()+1}.</i></button>`; }).join("")
+    : '<span class="hint">Noch keine Frist. Trag ein, worauf du hinarbeitest.</span>';
+}
+function dateSheet(x){
+  const f = { text:x?x.text:"", date:x?x.date:addDays(today(),7), yearly:x?!!x.yearly:false };
+  function draw(){
+    openSheet(`<h2>${x?"Frist":"Neue Frist"}</h2>
+      <input type="text" id="fText" placeholder="z. B. Fasching, Abgabe, Geburtstag" value="${esc(f.text)}" autocomplete="off" enterkeyhint="done">
+      <div><div class="lbl">Datum</div><div class="chips">
+        <span class="chip" aria-pressed="true"><input type="date" id="fDate" value="${f.date}" aria-label="Datum"></span>
+        <button type="button" class="chip" id="fYear" aria-pressed="${f.yearly}">Jedes Jahr</button>
+      </div></div>
+      <div class="row">${x?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">${x?"Speichern":"Hinzufügen"}</button></div>`,
+    () => {
+      $("#fText").oninput = e => f.text = e.target.value;
+      $("#fDate").onchange = e => { if(e.target.value) f.date = e.target.value; };
+      $("#fYear").onclick = () => { f.yearly = !f.yearly; f.text = $("#fText").value; draw(); };
+      if($("#fDel")) $("#fDel").onclick = () => { S.dates = S.dates.filter(d => d.id!==x.id); closeSheet(); commit(); };
+    },
+    () => {
+      const text = f.text.trim(); if(!text){ $("#fText").focus(); return; }
+      if(x){ const y = S.dates.find(d => d.id===x.id); if(y) Object.assign(y, {text, date:f.date, yearly:f.yearly}); }
+      else S.dates.push({id:uid(), text, date:f.date, yearly:f.yearly});
+      closeSheet(); commit();
+    });
+  }
+  draw(); if(!x) focusSoon("#fText");
+}
+
+/* ---------- Content-Plan ---------- */
+const STATS = [{k:"idee",n:"Idee"},{k:"gedreht",n:"Gedreht"},{k:"geschnitten",n:"Geschnitten"},{k:"gepostet",n:"Gepostet"}];
+const CHANS = [{k:"moe.haa",c:"social"},{k:"CrazySuits",c:"crazysuits"},{k:"7reach",c:"7reach"}];
+const statName = k => (STATS.find(s => s.k===k)||STATS[0]).n;
+const chanCls = k => "c-"+((CHANS.find(c => c.k===k)||{}).c||"");
+const fmtDay = k => { const d = parse(k), t = today(); return k===t ? "Heute" : k===addDays(t,1) ? "Morgen" : WS[d.getDay()]+" "+d.getDate()+"."+(d.getMonth()+1)+"."; };
+function renderContent(){
+  const cnt = k => S.content.filter(x => k==="offen" ? x.status!=="gepostet" : x.status===k).length;
+  $("#cFilters").innerHTML = [{k:"offen",n:"Offen"},...STATS].map(s => { const n = cnt(s.k);
+    return `<button class="fchip" data-cs="${s.k}" aria-pressed="${ui.cstat===s.k}">${s.n}${n?" · "+n:""}</button>`; }).join("");
+  const xs = S.content.filter(x => ui.cstat==="offen" ? x.status!=="gepostet" : x.status===ui.cstat)
+    .sort((a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (a.created||0)-(b.created||0));
+  $("#cCards").innerHTML = xs.length ? xs.map(x => { const late = x.date && x.date<today() && x.status!=="gepostet";
+    return `<div class="ccard" data-cid="${x.id}">
+      <button class="cbody" data-cact="edit"><h3>${esc(x.title)}</h3>
+        <span class="meta ${chanCls(x.chan)}">${x.chan?`<span class="cdot"></span>${esc(x.chan)}`:""}${x.chan&&x.date?" · ":""}${x.date?`<span class="${late?"late":""}">${fmtDay(x.date)}</span>`:""}</span>
+        ${x.note?`<p>${esc(x.note)}</p>`:""}</button>
+      <button class="stat s-${x.status}" data-cact="next" aria-label="Status: ${statName(x.status)}. Tippen für nächsten Schritt">${statName(x.status)}${x.status!=="gepostet"?" ›":""}</button>
+    </div>`; }).join("")
+    : `<div class="empty">${S.content.length ? "Hier ist gerade nichts." : "Noch kein Content geplant.<br>Tipp auf + für die erste Idee."}</div>`;
+}
+function contentSheet(x){
+  const f = { title:x?x.title:"", chan:x?x.chan||"":"", status:x?x.status:"idee", date:x?x.date||"":"", note:x?x.note||"":"" };
+  function draw(){
+    openSheet(`
+      <input type="text" id="fText" placeholder="Worum geht das Video?" value="${esc(f.title)}" autocomplete="off" enterkeyhint="done">
+      <div><div class="lbl">Kanal</div><div class="chips">${CHANS.map(c => `<button type="button" class="chip c-${c.c}" data-ch="${c.k}" aria-pressed="${f.chan===c.k}"><span class="cdot"></span> ${c.k}</button>`).join("")}</div></div>
+      <div><div class="lbl">Stand</div><div class="chips">${STATS.map(s => `<button type="button" class="chip" data-st="${s.k}" aria-pressed="${f.status===s.k}">${s.n}</button>`).join("")}</div></div>
+      <div><div class="lbl">Posten am</div><div class="chips">
+        <button type="button" class="chip" id="noDate" aria-pressed="${!f.date}">Offen</button>
+        <span class="chip" aria-pressed="${!!f.date}"><input type="date" id="fDate" value="${f.date}" aria-label="Datum"></span>
+      </div></div>
+      <div><div class="lbl">Notiz</div><textarea id="fNoteC" class="short" placeholder="Hook, Ort, was du brauchst …" aria-label="Notiz">${esc(f.note)}</textarea></div>
+      <div class="row">${x?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">${x?"Speichern":"Hinzufügen"}</button></div>`,
+    host => {
+      const keep = () => { f.title = $("#fText").value; f.note = $("#fNoteC").value; draw(); };
+      host.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => { f.chan = f.chan===b.dataset.ch ? "" : b.dataset.ch; keep(); });
+      host.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { f.status = b.dataset.st; keep(); });
+      $("#noDate").onclick = () => { f.date = ""; keep(); };
+      $("#fDate").onchange = e => { f.date = e.target.value; keep(); };
+      if($("#fDel")) $("#fDel").onclick = () => { S.content = S.content.filter(c => c.id!==x.id); closeSheet(); commit(); };
+    },
+    () => {
+      const title = $("#fText").value.trim(), note = $("#fNoteC").value.trim(); if(!title){ $("#fText").focus(); return; }
+      const v = { title, chan:f.chan, status:f.status, date:f.date, note };
+      if(x){ const y = S.content.find(c => c.id===x.id); if(y) Object.assign(y, v); }
+      else S.content.push({id:uid(), created:Date.now(), ...v});
+      closeSheet(); commit();
+    });
+  }
+  draw(); if(!x) focusSoon("#fText");
+}
+
 /* ---------- To-dos ---------- */
 function forDay(k){
   const t = S.todos.filter(x => x.day===k && (ui.cat==="all" || x.cat===ui.cat));
@@ -220,7 +387,6 @@ function renderDay(){
   const rest = open.reduce((s,x) => s+(x.mins||0), 0);
   $("#sumL").textContent = open.length ? open.length+" offen"+(done.length?" · "+done.length+" erledigt":"") : (done.length ? "Alles erledigt" : "");
   $("#sumR").textContent = rest ? "ca. "+fmtMin(rest) : "";
-  if(!loaded){ $("#list").innerHTML = '<li class="empty">Lädt …</li>'; return; }
   if(!open.length && !done.length){ $("#list").innerHTML = '<li class="empty">Nichts geplant.<br>Tipp auf + für ein neues To-do.</li>'; return; }
   $("#list").innerHTML = open.map(x => itemHTML(x, ui.sort==="manual")).join("") + done.map(x => itemHTML(x,false)).join("");
 }
@@ -325,7 +491,7 @@ function renderLists(){
   $("#listsHome").hidden = !!L; $("#listDetail").hidden = !L;
   if(!L){
     ui.list = null;
-    $("#listCards").innerHTML = S.lists.length ? S.lists.map(l => { const o = l.items.filter(i => !i.done).length;
+    $("#listCards").innerHTML = S.lists.length ? [...S.lists].sort((a,b) => a.name.localeCompare(b.name,"de")).map(l => { const o = l.items.filter(i => !i.done).length;
       return `<button class="card" data-list="${l.id}"><h3>${esc(l.name)}</h3><p>${l.items.length ? (o ? o+" offen" : "Alles erledigt")+" · "+l.items.length+" gesamt" : "Noch leer"}</p></button>`; }).join("")
       : '<div class="empty">Noch keine Liste.<br>Tipp auf + für deine erste.</div>';
     return;
@@ -393,22 +559,30 @@ function noteSheet(n){
 /* ---------- Einstellungen / Backup ---------- */
 function settingsSheet(){
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const tok = pref("alltag_token");
   openSheet(`<h2>Alltag</h2>
-    ${standalone || remote ? "" : "<p><b>Als App aufs iPhone:</b> in Safari auf Teilen tippen, dann „Zum Home-Bildschirm“.</p>"}
-    <p>${remote ? "Deine Daten liegen in diesem Artefakt und sind auf all deinen Geräten gleich. Ein Backup ist eine zusätzliche Sicherung." : "Alles liegt nur auf diesem Gerät. Ein Backup schützt dich, falls du das Handy wechselst oder die App löschst."}</p>
+    ${standalone ? "" : "<p><b>Als App aufs iPhone:</b> in Safari auf Teilen tippen, dann „Zum Home-Bildschirm“.</p>"}
+    <div><div class="lbl">Abgleich</div><p id="syncMsg" role="status">${esc(syncText())}</p></div>
+    ${tok ? `<div class="row"><button type="button" class="btn soft" id="sNow">Jetzt abgleichen</button><button type="button" class="btn del" id="sOff">Trennen</button></div>`
+          : `<input type="password" id="sTok" placeholder="Zugangsschlüssel einfügen" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Zugangsschlüssel">
+             <div class="row"><button type="button" class="btn primary" id="sOn">Verbinden</button></div>`}
+    <div><div class="lbl">Backup</div><p>Zusätzliche Sicherung als Text, unabhängig vom Abgleich.</p></div>
     <div class="row"><button type="button" class="btn soft" id="bCopy">Backup kopieren</button></div>
-    <div><div class="lbl">Backup einspielen</div><textarea id="bText" class="small" placeholder="Kopiertes Backup hier einfügen" aria-label="Backup-Text"></textarea></div>
+    <textarea id="bText" class="small" placeholder="Kopiertes Backup hier einfügen" aria-label="Backup-Text"></textarea>
     <div class="row"><button type="button" class="btn soft" id="bImport">Einspielen</button></div>
     <p id="bMsg" role="status"></p>`,
   () => {
     const say = t => $("#bMsg").textContent = t;
+    if($("#sOn")) $("#sOn").onclick = () => { const v = $("#sTok").value.trim(); if(!v){ $("#sTok").focus(); return; } pref("alltag_token", v); closeSheet(); settingsSheet(); sync(); };
+    if($("#sNow")) $("#sNow").onclick = () => sync();
+    if($("#sOff")) $("#sOff").onclick = () => { try { localStorage.removeItem("alltag_token"); } catch(e){} setSync("off"); closeSheet(); settingsSheet(); };
     $("#bCopy").onclick = async () => { const json = JSON.stringify(S);
       try { await navigator.clipboard.writeText(json); say("Kopiert. Füg es z. B. in eine Notiz oder Mail an dich selbst ein."); }
       catch(e){ $("#bText").value = json; $("#bText").select(); say("Automatisch kopieren ging nicht – der Text steht oben, markier und kopier ihn."); } };
     $("#bImport").onclick = e => { const b = e.currentTarget; let d;
       try { d = JSON.parse($("#bText").value); if(!d || !Array.isArray(d.todos)) throw 0; } catch(err){ say("Das ist kein gültiges Alltag-Backup."); return; }
       if(!b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Aktuelle Daten ersetzen?"; return; }
-      S = normalize(d); ui.list = null; closeSheet(); commit(); };
+      const keep = { meta:S.meta, tomb:S.tomb }; S = normalize(d); Object.assign(S, keep); ui.list = null; closeSheet(); commit(); };
   }, () => closeSheet());
 }
 
@@ -432,8 +606,9 @@ function render(){
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab===ui.tab));
   $("#add").hidden = ui.tab==="listen" && !!ui.list;
   renderRems();
-  if(ui.tab==="heute"){ renderHeader(); if(ui.view==="day") renderDay(); else renderWeek(); }
+  if(ui.tab==="heute"){ renderFocus(); renderDates(); renderHeader(); if(ui.view==="day") renderDay(); else renderWeek(); }
   else if(ui.tab==="listen") renderLists();
+  else if(ui.tab==="content") renderContent();
   else renderNotes();
 }
 document.querySelector(".tabs").addEventListener("click", e => {
@@ -443,6 +618,11 @@ document.querySelector(".tabs").addEventListener("click", e => {
   ui.tab = b.dataset.tab; render(); scrollTo(0,0);
 });
 $("#tab-heute").addEventListener("click", e => {
+  const fa = e.target.closest("[data-fact]");
+  if(fa){ const f = S.focus.find(x => x.id===fa.closest("[data-fid]").dataset.fid); if(!f) return;
+    if(fa.dataset.fact==="toggle"){ f.done = !f.done; commit(); } else focusSheet(f); return; }
+  const dc = e.target.closest("[data-did]");
+  if(dc){ dateSheet(S.dates.find(x => x.id===dc.dataset.did)); return; }
   const r = e.target.closest("[data-ract]");
   if(r){ const id = r.closest("[data-rid]").dataset.rid; if(r.dataset.ract==="toggle") toggleRem(id); else remSheet(S.reminders.find(x => x.id===id)); return; }
   const a = e.target.closest("[data-act]");
@@ -461,24 +641,35 @@ $("#vWeek").onclick = () => { ui.view = "week"; render(); };
 $("#prev").onclick = () => { ui.sel = addDays(ui.sel,-7); render(); };
 $("#next").onclick = () => { ui.sel = addDays(ui.sel,7); render(); };
 $("#remAdd").onclick = () => remSheet(null);
+$("#focusAdd").onclick = () => focusSheet(null);
+$("#dateAdd").onclick = () => dateSheet(null);
+$("#tab-content").addEventListener("click", e => {
+  const fc = e.target.closest("[data-cs]");
+  if(fc){ ui.cstat = fc.dataset.cs; pref("al_cstat", ui.cstat); render(); return; }
+  const a = e.target.closest("[data-cact]"); if(!a) return;
+  const x = S.content.find(c => c.id===a.closest("[data-cid]").dataset.cid); if(!x) return;
+  if(a.dataset.cact==="edit"){ contentSheet(x); return; }
+  const i = STATS.findIndex(s => s.k===x.status); if(i<STATS.length-1){ x.status = STATS[i+1].k; commit(); }
+});
 $("#settings").onclick = settingsSheet;
-$("#add").onclick = () => ui.tab==="heute" ? todoSheet(null) : ui.tab==="listen" ? listSheet(null) : noteSheet(null);
+$("#add").onclick = () => ui.tab==="heute" ? todoSheet(null) : ui.tab==="listen" ? listSheet(null) : ui.tab==="content" ? contentSheet(null) : noteSheet(null);
 
 /* ---------- Start ---------- */
 (function prune(){ const cut = addDays(today(),-400); Object.keys(S.remDone).forEach(k => { if(k<cut) delete S.remDone[k]; }); })();
-if(!remote && rollover()) persist();
+if(rollover()) persist();
 render();
-if(remote) connect();
+sync();
 if(!storageOk) showMsg("Dieser Browser speichert gerade nichts – öffne die App in Safari bzw. vom Home-Bildschirm.");
 
 /* Tageswechsel und fällige Reminder im Blick behalten, solange die App offen ist. */
 let lastDay = today();
 function tick(){
   const t = today();
-  if(t!==lastDay){ if(ui.sel===lastDay) ui.sel = t; lastDay = t; if(loaded && rollover()) persist(); }
+  if(t!==lastDay){ if(ui.sel===lastDay) ui.sel = t; lastDay = t; if(rollover()) persist(); }
   if(!drag && !$("#scrim") && document.activeElement?.tagName!=="INPUT") render();
+  if(!document.hidden) sync();
 }
 setInterval(tick, 60000);
 document.addEventListener("visibilitychange", () => { if(!document.hidden) tick(); });
 
-if(!remote && "serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+if("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
