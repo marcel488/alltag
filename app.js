@@ -150,7 +150,8 @@ let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort
 function showMsg(t){ $("#msg").innerHTML = t ? `<div class="note">${esc(t)}</div>` : ""; }
 
 /* ---------- Reminder ---------- */
-const scheduled = (r,k) => !r.days || r.days.includes(parse(k).getDay());
+/* from/until: Reminder, die nur in einem Zeitraum laufen (z. B. eine Challenge) */
+const scheduled = (r,k) => (!r.from || k>=r.from) && (!r.until || k<=r.until) && (!r.days || r.days.includes(parse(k).getDay()));
 const remIsDone = (r,k) => !!(S.remDone[k] && S.remDone[k][r.id]);
 function streak(r){
   let k = today(), n = 0;
