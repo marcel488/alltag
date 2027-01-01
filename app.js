@@ -291,7 +291,8 @@ const STEPS = [{k:"skript",n:"Skript"},{k:"vorb",n:"Vorbereitung"},{k:"dreh",n:"
 const SHOW = 3; /* so viele Videos zeigt „Jetzt“ auf einmal, damit es übersichtlich bleibt */
 const POTS = [{v:3,n:"Stark"},{v:2,n:"Gut"},{v:1,n:"Okay"}];
 const EFFS = [{v:1,n:"Wenig"},{v:2,n:"Mittel"},{v:3,n:"Viel"}];
-const pct = x => cstage(x)==="gepostet" ? 100 : Math.round(STEPS.filter(s => csteps(x)[s.k]).length/STEPS.length*100);
+/* part: wie weit der gerade laufende Schritt schon ist (0–90 %) */
+const pct = x => cstage(x)==="gepostet" ? 100 : cstage(x)==="idee" ? 0 : Math.round((STEPS.filter(s => csteps(x)[s.k]).length + (nextStep(x) ? (x.part||0)/100 : 0))/STEPS.length*100);
 const sundays = () => { const s = addDays(monday(today()),6); return [0,7,14,21].map(n => addDays(s,n)); };
 const slotOf = x => x.pub ? addDays(monday(x.pub),6) : "";
 /* Beste zuerst: viel Potenzial bei wenig Aufwand */
@@ -341,7 +342,7 @@ function renderContent(){
         <span class="when">${slots.filter(s => s.vids.length).length} von 4 Sonntagen belegt · ${ready} ${ready===1?"Video":"Videos"} fertig oder nur noch zu posten</span></div>
       ${slots.map(s => `<div class="slot"><div class="remhead"><span class="lbl">${(d => WS[parse(d).getDay()]+" "+parse(d).getDate()+". "+MO[parse(d).getMonth()])(s.vids.length ? s.vids[0].pub : s.d)}</span><span class="when">${dd(s.vids.length ? s.vids[0].pub : s.d)}</span></div>
         ${s.vids.map(x => { const p = pct(x), ns = nextStep(x), st = cstage(x);
-          return `<button class="pv" data-cid="${x.id}" data-cact="edit"><span class="pvt"><span class="txt">${esc(x.title)}</span><b>${p} %</b></span><span class="pbar"><i style="width:${p}%"></i></span><span class="meta">${st==="gepostet"?"Gepostet":st==="idee"?"Noch nicht gestartet":x.hold?"Wartet: "+esc(x.hold):"Nächster Schritt: "+(ns?ns.n:"–")}</span></button>`; }).join("")
+          return `<button class="pv" data-cid="${x.id}" data-cact="edit"><span class="pvt"><span class="txt">${esc(x.title)}</span><b>${p} %</b></span><span class="pbar"><i style="width:${p}%"></i></span><span class="meta">${st==="gepostet"?"Gepostet":st==="idee"?"Noch nicht gestartet":x.hold?"Wartet: "+esc(x.hold):"Nächster Schritt: "+(ns?ns.n+(x.part?" ("+x.part+" % geschafft)":""):"–")}</span></button>`; }).join("")
           || `<button class="free" data-slot="${s.d}">Frei – Video einplanen</button>`}</div>`).join("")}
       ${later.length?`<div class="remhead sec"><span class="lbl">Danach</span></div><ul class="list">${later.map(x => `<li class="item" data-cid="${x.id}"><button class="body" data-cact="edit"><span class="txt">${esc(x.title)}</span><span class="meta">${fmtDay(x.pub)} · ${pct(x)} %${x.hold?" · wartet: "+esc(x.hold):""}</span></button></li>`).join("")}</ul>`:""}
       ${open.length?`<p class="hint">${open.length} ${open.length===1?"Video":"Videos"} in Arbeit noch ohne Termin.</p>`:""}`;
@@ -362,7 +363,7 @@ function renderContent(){
     return `<div class="vcard" data-cid="${x.id}">
       <button class="vhead" data-cact="edit"><h3>${esc(x.title)}</h3>${x.serie?`<span class="meta">${esc(x.serie)}</span>`:""}</button>
       <div class="steps" role="img" aria-label="${n} von ${STEPS.length} Schritten erledigt">${STEPS.map(s => `<i class="${csteps(x)[s.k]?"on":""}"></i>`).join("")}</div>
-      ${x.hold?`<button class="wait" data-cact="edit"><small>Wartet auf</small>${esc(x.hold)}</button>`:ns?`<button class="next" data-cact="step"><span><small>Nächster Schritt</small><b>${ns.n}</b></span><span class="${late?"late":"muted"}">${x.due?(late?"überfällig seit ":"bis ")+fmtDay(x.due):x.pub?"kommt "+fmtDay(x.pub):"ohne Termin"}</span><span class="tick">${checkSvg}</span></button>`:""}
+      ${x.hold?`<button class="wait" data-cact="edit"><small>Wartet auf</small>${esc(x.hold)}</button>`:ns?`<button class="next" data-cact="step"><span><small>Nächster Schritt</small><b>${ns.n}${x.part?" · "+x.part+" % geschafft":""}</b></span><span class="${late?"late":"muted"}">${x.due?(late?"überfällig seit ":"bis ")+fmtDay(x.due):x.pub?"kommt "+fmtDay(x.pub):"ohne Termin"}</span><span class="tick">${checkSvg}</span></button>`:""}
     </div>`; };
   const waiting = done.filter(x => x.views==null && x.posted && x.posted<=addDays(today(),-2)).slice(0,2);
   const cmsg = ui.cmsg; ui.cmsg = "";
@@ -386,13 +387,13 @@ function startVideo(x){
 }
 function doStep(x){
   const ns = nextStep(x); if(!ns) return;
-  x.steps = {...csteps(x), [ns.k]:true}; x.due = "";
+  x.steps = {...csteps(x), [ns.k]:true}; x.due = ""; x.part = 0;
   if(ns.k==="post") Object.assign(x, {stage:"gepostet", posted:today()});
   commit();
 }
 function contentSheet(x, planning){
-  const f = x ? { title:x.title, serie:x.serie||"", pot:x.pot||2, effort:x.effort||2, pub:x.pub||"", hold:x.hold||"", stage:cstage(x), steps:{...csteps(x)}, due:x.due||"", note:x.note||"", views:x.views??"", posted:x.posted||"" }
-              : { title:"", serie:"", pot:2, effort:2, pub:"", hold:"", stage:"idee", steps:{}, due:"", note:"", views:"", posted:"" };
+  const f = x ? { title:x.title, serie:x.serie||"", pot:x.pot||2, effort:x.effort||2, pub:x.pub||"", hold:x.hold||"", part:x.part||0, stage:cstage(x), steps:{...csteps(x)}, due:x.due||"", note:x.note||"", views:x.views??"", posted:x.posted||"" }
+              : { title:"", serie:"", pot:2, effort:2, pub:"", hold:"", part:0, stage:"idee", steps:{}, due:"", note:"", views:"", posted:"" };
   const t = today();
   function draw(){
     const ns = STEPS.find(s => !f.steps[s.k]);
@@ -401,6 +402,7 @@ function contentSheet(x, planning){
       <input type="text" id="fText" placeholder="Worum geht das Video?" value="${esc(f.title)}" autocomplete="off" enterkeyhint="done">
       <div><div class="lbl">Stand</div><div class="chips">${[["idee","Idee"],["aktiv","In Arbeit"],["gepostet","Gepostet"]].map(([k,n]) => `<button type="button" class="chip" data-stg="${k}" aria-pressed="${f.stage===k}">${n}</button>`).join("")}</div></div>
       ${f.stage==="aktiv"?`<div><div class="lbl">Erledigt</div><div class="chips">${STEPS.map(s => `<button type="button" class="chip" data-stp="${s.k}" aria-pressed="${!!f.steps[s.k]}">${s.n}</button>`).join("")}</div></div>
+      ${ns?`<div><div class="lbl">${ns.n} schon zu</div><div class="chips">${[0,25,50,75,90].map(n => `<button type="button" class="chip" data-part="${n}" aria-pressed="${f.part===n}">${n} %</button>`).join("")}</div></div>`:""}
       <div><div class="lbl">${ns?ns.n+" bis":"Termin"}</div><div class="chips">
         <button type="button" class="chip" data-d="${t}" aria-pressed="${f.due===t}">Heute</button>
         <button type="button" class="chip" data-d="${addDays(t,1)}" aria-pressed="${f.due===addDays(t,1)}">Morgen</button>
@@ -419,7 +421,8 @@ function contentSheet(x, planning){
       const grab = () => { f.title = $("#fText").value; f.serie = $("#fSerie").value; f.note = $("#fNoteC").value; if($("#fViews")) f.views = $("#fViews").value; if($("#fHold")) f.hold = $("#fHold").value; };
       const keep = () => { grab(); draw(); };
       host.querySelectorAll("[data-stg]").forEach(b => b.onclick = () => { f.stage = b.dataset.stg; keep(); });
-      host.querySelectorAll("[data-stp]").forEach(b => b.onclick = () => { f.steps[b.dataset.stp] = !f.steps[b.dataset.stp]; keep(); });
+      host.querySelectorAll("[data-stp]").forEach(b => b.onclick = () => { f.steps[b.dataset.stp] = !f.steps[b.dataset.stp]; f.part = 0; keep(); });
+      host.querySelectorAll("[data-part]").forEach(b => b.onclick = () => { f.part = +b.dataset.part; keep(); });
       host.querySelectorAll("[data-pot]").forEach(b => b.onclick = () => { f.pot = +b.dataset.pot; keep(); });
       host.querySelectorAll("[data-eff]").forEach(b => b.onclick = () => { f.effort = +b.dataset.eff; keep(); });
       host.querySelectorAll("[data-pub]").forEach(b => b.onclick = () => { f.pub = b.dataset.pub; keep(); });
@@ -433,7 +436,7 @@ function contentSheet(x, planning){
       $("#sheetHost")._grab();
       const title = f.title.trim(); if(!title){ $("#fText").focus(); return; }
       const views = String(f.views).replace(/\D/g,"");
-      const v = { title, serie:f.serie.trim(), pot:f.pot, effort:f.effort, pub:f.pub, hold:f.stage==="aktiv"?f.hold.trim():"", stage:f.stage, steps:f.steps, due:f.stage==="aktiv"?f.due:"", note:f.note.trim(),
+      const v = { title, serie:f.serie.trim(), pot:f.pot, effort:f.effort, pub:f.pub, hold:f.stage==="aktiv"?f.hold.trim():"", part:f.stage==="aktiv"?f.part:0, stage:f.stage, steps:f.steps, due:f.stage==="aktiv"?f.due:"", note:f.note.trim(),
                   posted:f.stage==="gepostet" ? (f.posted||t) : "", views:f.stage==="gepostet" && views ? +views : null };
       if(f.stage==="gepostet") v.steps = Object.fromEntries(STEPS.map(s => [s.k,true]));
       if(x){ const y = S.content.find(c => c.id===x.id); if(y) Object.assign(y, v); }
