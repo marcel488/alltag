@@ -24,7 +24,7 @@ const checkSvg = '<svg viewBox="0 0 14 14" fill="none"><path d="M3 7.4l2.6 2.6L1
 
 /* ---------- Daten ---------- */
 const KEY = "alltag_v1";
-const COLS = ["todos","reminders","lists","notes","focus","content","dates"];
+const COLS = ["todos","reminders","lists","notes","focus","content","dates","know","conf"];
 const obj = o => o && typeof o==="object" && !Array.isArray(o) ? o : {};
 function blank(){ const d = { v:2, remDone:{}, meta:{}, tomb:{} }; COLS.forEach(c => d[c] = []); return d; }
 function fresh(){ const d = blank(); d.reminders.push({id:"dehnen", text:"Dehnen", time:"", days:[0,1,2,3,4,5,6]}); return d; }
@@ -145,7 +145,7 @@ async function sync(){
 function commit(){ persist(); render(); }
 function pref(k,v){ try { if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v); } catch(e){ return null; } }
 
-let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null, cstat:pref("al_cstat")||"offen" };
+let ui = { tab:"heute", sel:today(), view:"day", cat:pref("al_cat")||"all", sort:pref("al_sort")||"manual", list:null, cview:pref("al_cview")||"jetzt", kopen:null };
 
 function showMsg(t){ $("#msg").innerHTML = t ? `<div class="note">${esc(t)}</div>` : ""; }
 
@@ -284,57 +284,139 @@ function dateSheet(x){
   draw(); if(!x) focusSoon("#fText");
 }
 
-/* ---------- Content-Plan ---------- */
-const STATS = [{k:"idee",n:"Idee"},{k:"gedreht",n:"Gedreht"},{k:"geschnitten",n:"Geschnitten"},{k:"gepostet",n:"Gepostet"}];
-const CHANS = [{k:"moe.haa",c:"social"},{k:"CrazySuits",c:"crazysuits"},{k:"7reach",c:"7reach"}];
-const statName = k => (STATS.find(s => s.k===k)||STATS[0]).n;
-const chanCls = k => "c-"+((CHANS.find(c => c.k===k)||{}).c||"");
-const fmtDay = k => { const d = parse(k), t = today(); return k===t ? "Heute" : k===addDays(t,1) ? "Morgen" : WS[d.getDay()]+" "+d.getDate()+"."+(d.getMonth()+1)+"."; };
-function renderContent(){
-  const cnt = k => S.content.filter(x => k==="offen" ? x.status!=="gepostet" : x.status===k).length;
-  $("#cFilters").innerHTML = [{k:"offen",n:"Offen"},...STATS].map(s => { const n = cnt(s.k);
-    return `<button class="fchip" data-cs="${s.k}" aria-pressed="${ui.cstat===s.k}">${s.n}${n?" · "+n:""}</button>`; }).join("");
-  const xs = S.content.filter(x => ui.cstat==="offen" ? x.status!=="gepostet" : x.status===ui.cstat)
-    .sort((a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (a.created||0)-(b.created||0));
-  $("#cCards").innerHTML = xs.length ? xs.map(x => { const late = x.date && x.date<today() && x.status!=="gepostet";
-    return `<div class="ccard" data-cid="${x.id}">
-      <button class="cbody" data-cact="edit"><h3>${esc(x.title)}</h3>
-        <span class="meta ${chanCls(x.chan)}">${x.chan?`<span class="cdot"></span>${esc(x.chan)}`:""}${x.chan&&x.date?" · ":""}${x.date?`<span class="${late?"late":""}">${fmtDay(x.date)}</span>`:""}</span>
-        ${x.note?`<p>${esc(x.note)}</p>`:""}</button>
-      <button class="stat s-${x.status}" data-cact="next" aria-label="Status: ${statName(x.status)}. Tippen für nächsten Schritt">${statName(x.status)}${x.status!=="gepostet"?" ›":""}</button>
-    </div>`; }).join("")
-    : `<div class="empty">${S.content.length ? "Hier ist gerade nichts." : "Noch kein Content geplant.<br>Tipp auf + für die erste Idee."}</div>`;
+/* ---------- Content (moe.haa) ----------
+   Bewusst schlank: höchstens 3 Videos gleichzeitig in Arbeit, pro Video genau ein nächster Schritt,
+   ein Wochenziel mit Serie und nach dem Posten die Views als Rückmeldung. */
+const STEPS = [{k:"skript",n:"Skript"},{k:"vorb",n:"Vorbereitung"},{k:"dreh",n:"Dreh"},{k:"schnitt",n:"Schnitt"},{k:"post",n:"Posten"}];
+const WIP = 3;
+const POTS = [{v:3,n:"Stark"},{v:2,n:"Gut"},{v:1,n:"Okay"}];
+const cstage = x => x.stage || (x.status==="gepostet" ? "gepostet" : x.status && x.status!=="idee" ? "aktiv" : "idee");
+const csteps = x => x.steps || {};
+const nextStep = x => STEPS.find(s => !csteps(x)[s.k]);
+const fmtDay = k => { const d = parse(k), t = today(); return k===t ? "heute" : k===addDays(t,1) ? "morgen" : WS[d.getDay()]+" "+d.getDate()+"."+(d.getMonth()+1)+"."; };
+const goal = () => (S.conf.find(c => c.id==="content")||{}).goal || 2;
+const postedIn = wk => S.content.filter(x => cstage(x)==="gepostet" && x.posted && monday(x.posted)===wk).length;
+function weekStreak(){
+  let wk = monday(today()), n = 0;
+  if(postedIn(wk)>=goal()) n++;
+  for(let i=0;i<104;i++){ wk = addDays(wk,-7); if(postedIn(wk)>=goal()) n++; else break; }
+  return n;
 }
-function contentSheet(x){
-  const f = { title:x?x.title:"", chan:x?x.chan||"":"", status:x?x.status:"idee", date:x?x.date||"":"", note:x?x.note||"":"" };
+const dots = n => "●".repeat(n)+"○".repeat(3-n);
+function renderContent(){
+  document.querySelectorAll("[data-cv]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cv===ui.cview));
+  const el = $("#cView");
+  const act = S.content.filter(x => cstage(x)==="aktiv").sort((a,b) => (a.due||"9999").localeCompare(b.due||"9999") || (a.created||0)-(b.created||0));
+  const ideas = S.content.filter(x => cstage(x)==="idee").sort((a,b) => (b.pot||2)-(a.pot||2) || (b.created||0)-(a.created||0));
+  const done = S.content.filter(x => cstage(x)==="gepostet").sort((a,b) => (b.posted||"").localeCompare(a.posted||""));
+  const ideaRow = x => `<li class="item" data-cid="${x.id}"><button class="body" data-cact="edit"><span class="txt">${esc(x.title)}</span><span class="meta"><span class="pot" aria-label="Potenzial ${x.pot||2} von 3">${dots(x.pot||2)}</span>${x.serie?" · "+esc(x.serie):""}</span></button><button class="go" data-cact="start">Starten</button></li>`;
+  if(ui.cview==="ideen"){
+    el.innerHTML = `<form class="addrow" id="iAdd"><input id="lInput" type="text" placeholder="Neue Idee festhalten" autocomplete="off" enterkeyhint="done" aria-label="Neue Idee"><button type="submit">Hinzu</button></form>
+      <div class="sum"><span>${ideas.length} Ideen · stärkste zuerst</span><span></span></div>
+      <ul class="list">${ideas.map(ideaRow).join("") || '<li class="empty">Noch keine Idee. Schreib die erste oben rein.</li>'}</ul>`;
+    $("#iAdd").onsubmit = e => { e.preventDefault(); const v = $("#lInput").value.trim(); if(!v) return;
+      $("#lInput").value = ""; S.content.push({id:uid(), title:v, stage:"idee", pot:2, created:Date.now()}); commit(); $("#lInput").focus(); };
+    return;
+  }
+  if(ui.cview==="wissen"){
+    const ks = [...S.know].sort((a,b) => (a.order||0)-(b.order||0));
+    el.innerHTML = ks.length ? ks.map(k => `<details class="know" data-kid="${k.id}"${ui.kopen===k.id?" open":""}><summary><h3>${esc(k.title)}</h3><p>${esc(k.sum||"")}</p>${k.date?`<span class="when">Stand ${fmtDate(k.date)}</span>`:""}</summary>
+      ${(k.sections||[]).map((sec,si) => `<h4>${esc(sec.h)}</h4><ul class="${sec.check?"klist kdo":"klist"}">${(sec.items||[]).map((it,ii) => sec.check
+        ? `<li class="item${it.done?" done":""}"><button class="check" data-kact="${si}.${ii}" aria-label="${it.done?"Wieder öffnen":"Erledigt"}">${checkSvg}</button><span class="body"><span class="txt">${esc(it.t)}</span></span></li>`
+        : `<li>${esc(it.t||it)}</li>`).join("")}</ul>`).join("")}
+      ${k.src?`<p class="src">${esc(k.src)}</p>`:""}</details>`).join("")
+      : '<div class="empty">Hier landen Trends und deine Kanal-Analyse.</div>';
+    return;
+  }
+  const wk = monday(today()), g = goal(), p = postedIn(wk), st = weekStreak();
+  const card = x => { const ns = nextStep(x), n = STEPS.filter(s => csteps(x)[s.k]).length, late = x.due && x.due<today();
+    return `<div class="vcard" data-cid="${x.id}">
+      <button class="vhead" data-cact="edit"><h3>${esc(x.title)}</h3>${x.serie?`<span class="meta">${esc(x.serie)}</span>`:""}</button>
+      <div class="steps" role="img" aria-label="${n} von ${STEPS.length} Schritten erledigt">${STEPS.map(s => `<i class="${csteps(x)[s.k]?"on":""}"></i>`).join("")}</div>
+      ${ns?`<button class="next" data-cact="step"><span><small>Nächster Schritt</small><b>${ns.n}</b></span><span class="${late?"late":"muted"}">${x.due?(late?"überfällig seit ":"bis ")+fmtDay(x.due):"ohne Termin"}</span><span class="tick">${checkSvg}</span></button>`:""}
+    </div>`; };
+  const waiting = done.filter(x => x.views==null && x.posted && x.posted<=addDays(today(),-2)).slice(0,2);
+  const cmsg = ui.cmsg; ui.cmsg = "";
+  el.innerHTML = `${cmsg?`<div class="note" role="status">${esc(cmsg)}</div>`:""}
+    <button class="goal" id="goalBtn" aria-label="Wochenziel ändern">
+      <span class="lbl">Diese Woche</span>
+      <span class="gtxt"><b>${p} von ${g}</b> gepostet${p>=g?" – Ziel erreicht":""}</span>
+      <span class="gbar">${Array.from({length:g},(_,i) => `<i class="${i<p?"on":""}"></i>`).join("")}</span>
+      <span class="when">${st>0 ? st+(st===1?" Woche":" Wochen")+" in Folge geschafft" : "Schaff das Ziel und starte deine Serie"}</span>
+    </button>
+    ${waiting.map(x => `<button class="ask" data-cid="${x.id}" data-cact="edit">Wie lief „${esc(x.title)}“? Views eintragen ›</button>`).join("")}
+    <div class="remhead sec"><span class="lbl">In Arbeit · ${act.length} von ${WIP}</span></div>
+    ${act.map(card).join("") || '<p class="hint">Nichts in Arbeit. Such dir unten eine Idee aus und starte sie.</p>'}
+    <div class="remhead sec"><span class="lbl">Als Nächstes</span><button class="link" data-cv="ideen">Alle ${ideas.length} Ideen</button></div>
+    <ul class="list">${ideas.slice(0,3).map(ideaRow).join("") || '<li class="hint">Keine Idee auf Lager. Tipp auf +.</li>'}</ul>
+    ${done.length?`<div class="remhead sec"><span class="lbl">Zuletzt gepostet</span></div><ul class="list">${done.slice(0,3).map(x => `<li class="item" data-cid="${x.id}"><button class="body" data-cact="edit"><span class="txt">${esc(x.title)}</span><span class="meta">${x.posted?fmtDay(x.posted):""}${x.views!=null?" · "+Number(x.views).toLocaleString("de-DE")+" Views":""}</span></button></li>`).join("")}</ul>`:""}`;
+}
+const fmtDate = k => { const d = parse(k); return d.getDate()+". "+MO[d.getMonth()]+" "+d.getFullYear(); };
+function startVideo(x){
+  if(S.content.filter(c => cstage(c)==="aktiv").length>=WIP){ ui.cmsg = "Du hast schon "+WIP+" Videos in Arbeit. Mach erst eins fertig – ein fertiges Video bringt mehr als vier angefangene."; ui.cview = "jetzt"; render(); scrollTo(0,0); return; }
+  Object.assign(x, {stage:"aktiv", steps:csteps(x)}); commit(); contentSheet(x, true);
+}
+function doStep(x){
+  const ns = nextStep(x); if(!ns) return;
+  x.steps = {...csteps(x), [ns.k]:true}; x.due = "";
+  if(ns.k==="post") Object.assign(x, {stage:"gepostet", posted:today()});
+  commit();
+}
+function contentSheet(x, planning){
+  const f = x ? { title:x.title, serie:x.serie||"", pot:x.pot||2, stage:cstage(x), steps:{...csteps(x)}, due:x.due||"", note:x.note||"", views:x.views??"", posted:x.posted||"" }
+              : { title:"", serie:"", pot:2, stage:"idee", steps:{}, due:"", note:"", views:"", posted:"" };
+  const t = today();
   function draw(){
+    const ns = STEPS.find(s => !f.steps[s.k]);
     openSheet(`
+      ${planning?`<div><h2>Los geht's</h2><p>Leg fest, wann du den ersten Schritt machst. Ein fester Termin macht es viel wahrscheinlicher, dass es passiert.</p></div>`:""}
       <input type="text" id="fText" placeholder="Worum geht das Video?" value="${esc(f.title)}" autocomplete="off" enterkeyhint="done">
-      <div><div class="lbl">Kanal</div><div class="chips">${CHANS.map(c => `<button type="button" class="chip c-${c.c}" data-ch="${c.k}" aria-pressed="${f.chan===c.k}"><span class="cdot"></span> ${c.k}</button>`).join("")}</div></div>
-      <div><div class="lbl">Stand</div><div class="chips">${STATS.map(s => `<button type="button" class="chip" data-st="${s.k}" aria-pressed="${f.status===s.k}">${s.n}</button>`).join("")}</div></div>
-      <div><div class="lbl">Posten am</div><div class="chips">
-        <button type="button" class="chip" id="noDate" aria-pressed="${!f.date}">Offen</button>
-        <span class="chip" aria-pressed="${!!f.date}"><input type="date" id="fDate" value="${f.date}" aria-label="Datum"></span>
-      </div></div>
+      <div><div class="lbl">Stand</div><div class="chips">${[["idee","Idee"],["aktiv","In Arbeit"],["gepostet","Gepostet"]].map(([k,n]) => `<button type="button" class="chip" data-stg="${k}" aria-pressed="${f.stage===k}">${n}</button>`).join("")}</div></div>
+      ${f.stage==="aktiv"?`<div><div class="lbl">Erledigt</div><div class="chips">${STEPS.map(s => `<button type="button" class="chip" data-stp="${s.k}" aria-pressed="${!!f.steps[s.k]}">${s.n}</button>`).join("")}</div></div>
+      <div><div class="lbl">${ns?ns.n+" bis":"Termin"}</div><div class="chips">
+        <button type="button" class="chip" data-d="${t}" aria-pressed="${f.due===t}">Heute</button>
+        <button type="button" class="chip" data-d="${addDays(t,1)}" aria-pressed="${f.due===addDays(t,1)}">Morgen</button>
+        <span class="chip" aria-pressed="${!!f.due && f.due!==t && f.due!==addDays(t,1)}"><input type="date" id="fDate" value="${f.due}" aria-label="Datum"></span>
+        <button type="button" class="chip" data-d="" aria-pressed="${!f.due}">Offen</button>
+      </div></div>`:""}
+      ${f.stage==="gepostet"?`<div><div class="lbl">Views nach 48 Stunden</div><input type="text" inputmode="numeric" id="fViews" placeholder="z. B. 12000" value="${esc(f.views)}" autocomplete="off"></div>`:""}
+      ${f.stage==="idee"?`<div><div class="lbl">Potenzial</div><div class="chips">${POTS.map(p => `<button type="button" class="chip" data-pot="${p.v}" aria-pressed="${f.pot===p.v}">${p.n}</button>`).join("")}</div></div>`:""}
+      <div><div class="lbl">Serie</div><input type="text" id="fSerie" placeholder="optional, z. B. Dubiose Wege" value="${esc(f.serie)}" autocomplete="off"></div>
       <div><div class="lbl">Notiz</div><textarea id="fNoteC" class="short" placeholder="Hook, Ort, was du brauchst …" aria-label="Notiz">${esc(f.note)}</textarea></div>
       <div class="row">${x?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">${x?"Speichern":"Hinzufügen"}</button></div>`,
     host => {
-      const keep = () => { f.title = $("#fText").value; f.note = $("#fNoteC").value; draw(); };
-      host.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => { f.chan = f.chan===b.dataset.ch ? "" : b.dataset.ch; keep(); });
-      host.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { f.status = b.dataset.st; keep(); });
-      $("#noDate").onclick = () => { f.date = ""; keep(); };
-      $("#fDate").onchange = e => { f.date = e.target.value; keep(); };
+      const grab = () => { f.title = $("#fText").value; f.serie = $("#fSerie").value; f.note = $("#fNoteC").value; if($("#fViews")) f.views = $("#fViews").value; };
+      const keep = () => { grab(); draw(); };
+      host.querySelectorAll("[data-stg]").forEach(b => b.onclick = () => { f.stage = b.dataset.stg; keep(); });
+      host.querySelectorAll("[data-stp]").forEach(b => b.onclick = () => { f.steps[b.dataset.stp] = !f.steps[b.dataset.stp]; keep(); });
+      host.querySelectorAll("[data-pot]").forEach(b => b.onclick = () => { f.pot = +b.dataset.pot; keep(); });
+      host.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { f.due = b.dataset.d; keep(); });
+      if($("#fDate")) $("#fDate").onchange = e => { f.due = e.target.value; keep(); };
       if($("#fDel")) $("#fDel").onclick = () => { S.content = S.content.filter(c => c.id!==x.id); closeSheet(); commit(); };
+      host._grab = grab;
     },
     () => {
-      const title = $("#fText").value.trim(), note = $("#fNoteC").value.trim(); if(!title){ $("#fText").focus(); return; }
-      const v = { title, chan:f.chan, status:f.status, date:f.date, note };
+      $("#sheetHost")._grab();
+      const title = f.title.trim(); if(!title){ $("#fText").focus(); return; }
+      const others = S.content.filter(c => cstage(c)==="aktiv" && (!x || c.id!==x.id)).length;
+      if(f.stage==="aktiv" && others>=WIP){ f.stage = x ? cstage(x) : "idee"; }
+      const views = String(f.views).replace(/\D/g,"");
+      const v = { title, serie:f.serie.trim(), pot:f.pot, stage:f.stage, steps:f.steps, due:f.stage==="aktiv"?f.due:"", note:f.note.trim(),
+                  posted:f.stage==="gepostet" ? (f.posted||t) : "", views:f.stage==="gepostet" && views ? +views : null };
+      if(f.stage==="gepostet") v.steps = Object.fromEntries(STEPS.map(s => [s.k,true]));
       if(x){ const y = S.content.find(c => c.id===x.id); if(y) Object.assign(y, v); }
       else S.content.push({id:uid(), created:Date.now(), ...v});
       closeSheet(); commit();
     });
   }
   draw(); if(!x) focusSoon("#fText");
+}
+function goalSheet(){
+  openSheet(`<h2>Wochenziel</h2><p>Wie viele moe.haa-Videos willst du pro Woche posten? Lieber ein Ziel, das du sicher schaffst – die Serie zählt mehr als die Zahl.</p>
+    <div class="chips">${[1,2,3,4,5,7].map(n => `<button type="button" class="chip" data-g="${n}" aria-pressed="${goal()===n}">${n}</button>`).join("")}</div>`,
+  host => host.querySelectorAll("[data-g]").forEach(b => b.onclick = () => {
+    const c = S.conf.find(c => c.id==="content"); if(c) c.goal = +b.dataset.g; else S.conf.push({id:"content", goal:+b.dataset.g});
+    closeSheet(); commit(); }), () => closeSheet());
 }
 
 /* ---------- To-dos ---------- */
@@ -644,14 +726,19 @@ $("#remAdd").onclick = () => remSheet(null);
 $("#focusAdd").onclick = () => focusSheet(null);
 $("#dateAdd").onclick = () => dateSheet(null);
 $("#tab-content").addEventListener("click", e => {
-  const fc = e.target.closest("[data-cs]");
-  if(fc){ ui.cstat = fc.dataset.cs; pref("al_cstat", ui.cstat); render(); return; }
+  const cv = e.target.closest("[data-cv]");
+  if(cv){ ui.cview = cv.dataset.cv; pref("al_cview", ui.cview); render(); scrollTo(0,0); return; }
+  if(e.target.closest("#goalBtn")){ goalSheet(); return; }
+  const ka = e.target.closest("[data-kact]");
+  if(ka){ const k = S.know.find(k => k.id===ka.closest("[data-kid]").dataset.kid); const [si,ii] = ka.dataset.kact.split(".").map(Number);
+    const it = k && k.sections[si] && k.sections[si].items[ii]; if(it){ it.done = !it.done; ui.kopen = k.id; commit(); } return; }
   const a = e.target.closest("[data-cact]"); if(!a) return;
   const x = S.content.find(c => c.id===a.closest("[data-cid]").dataset.cid); if(!x) return;
-  if(a.dataset.cact==="edit"){ contentSheet(x); return; }
-  const i = STATS.findIndex(s => s.k===x.status); if(i<STATS.length-1){ x.status = STATS[i+1].k; commit(); }
+  if(a.dataset.cact==="edit") contentSheet(x);
+  else if(a.dataset.cact==="start") startVideo(x);
+  else doStep(x);
 });
-$("#settings").onclick = settingsSheet;
+$("#tab-content").addEventListener("toggle", e => { const d = e.target.closest && e.target.closest("details.know"); if(d) ui.kopen = d.open ? d.dataset.kid : (ui.kopen===d.dataset.kid ? null : ui.kopen); }, true);
 $("#add").onclick = () => ui.tab==="heute" ? todoSheet(null) : ui.tab==="listen" ? listSheet(null) : ui.tab==="content" ? contentSheet(null) : noteSheet(null);
 
 /* ---------- Start ---------- */
