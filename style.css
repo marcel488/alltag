@@ -264,3 +264,4 @@ div.goal{display:flex}
 .rlog b{font-size:.74rem;color:var(--muted);font-weight:600}
 .sheet .hint{margin:0;color:var(--muted);font-size:.9rem;line-height:1.4}
 #vidToday:empty{display:none}
+#fIdea{background:var(--soft);border-radius:14px;width:100%}

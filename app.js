@@ -745,8 +745,20 @@ function renderNotes(){
     return `<button class="card" data-note="${n.id}"><h3>${esc(first)}</h3>${body?`<p>${esc(body)}</p>`:""}<span class="when">${fmtWhen(n.updated)}</span></button>`; }).join("")
     : '<div class="empty">Noch keine Notiz.<br>Tipp auf + und schreib los.</div>';
 }
+/* Notiz → Video-Idee: per Knopf, oder von selbst, wenn die erste Zeile mit „Video:“, „Idee:“ oder „/video“ beginnt */
+const IDEA_RE = /^\s*(\/video|video-?idee\s*:|video\s*:|idee\s*:)\s*/i;
+function noteToIdea(text, n){
+  const [first, ...rest] = text.replace(IDEA_RE, "").trim().split("\n");
+  const title = first.trim(); if(!title) return null;
+  const x = {id:uid(), created:Date.now(), title, serie:"", pot:2, effort:2, stage:"idee", steps:{}, due:"", note:rest.join("\n").trim(), hold:"", pub:"", part:0, posted:"", views:null};
+  S.content.push(x);
+  if(n) S.notes = S.notes.filter(q => q.id!==n.id);
+  return x;
+}
 function noteSheet(n){
   const orig = n ? n.text : "";
+  const toIdea = text => { const x = noteToIdea(text, n); if(!x) return false;
+    sheetOnClose = null; closeSheet(); ui.tab = "content"; ui.cview = "ideen"; pref("al_cview", ui.cview); commit(); scrollTo(0,0); contentSheet(x); return true; };
   const save = () => { const el = $("#fNote"); if(!el) return; const text = el.value.trim();
     if(text===orig.trim()) return;
     if(!text){ if(n) S.notes = S.notes.filter(x => x.id!==n.id); }
@@ -754,9 +766,11 @@ function noteSheet(n){
     else S.notes.push({id:uid(), text, updated:Date.now()});
     persist(); };
   openSheet(`<textarea id="fNote" placeholder="Erste Zeile wird der Titel …" aria-label="Notiz">${esc(orig)}</textarea>
+    <button type="button" class="btn" id="fIdea">Als Video-Idee in Content übernehmen</button>
     <div class="row">${n?'<button type="button" class="btn del" id="fDel">Löschen</button>':""}<button type="submit" class="btn primary">Fertig</button></div>`,
-  () => { if($("#fDel")) $("#fDel").onclick = () => { S.notes = S.notes.filter(x => x.id!==n.id); sheetOnClose = null; closeSheet(); commit(); }; },
-  () => closeSheet(), () => { save(); render(); });
+  () => { if($("#fDel")) $("#fDel").onclick = () => { S.notes = S.notes.filter(x => x.id!==n.id); sheetOnClose = null; closeSheet(); commit(); };
+    $("#fIdea").onclick = () => { if(!toIdea($("#fNote").value)) $("#fNote").focus(); }; },
+  () => { const t = $("#fNote").value; if(IDEA_RE.test(t) && toIdea(t)) return; closeSheet(); }, () => { save(); render(); });
   if(!n) focusSoon("#fNote");
 }
 
