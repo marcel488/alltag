@@ -257,3 +257,10 @@ div.goal{display:flex}
 .wday .spacer{display:none}
 .wdone summary{list-style:none;cursor:pointer;font-size:.8rem;color:var(--muted);padding:8px 0;border-top:1px solid var(--line)}
 .wdone summary::-webkit-details-marker{display:none}
+
+/* Tagebuch im Reminder */
+.rlog{display:flex;flex-direction:column;gap:6px;max-height:34dvh;overflow:auto}
+.rlog button{display:flex;flex-direction:column;gap:2px;text-align:left;background:var(--soft);border-radius:12px;padding:10px 12px;line-height:1.4}
+.rlog b{font-size:.74rem;color:var(--muted);font-weight:600}
+.sheet .hint{margin:0;color:var(--muted);font-size:.9rem;line-height:1.4}
+#vidToday:empty{display:none}

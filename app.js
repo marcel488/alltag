@@ -32,6 +32,8 @@ function normalize(d, isRemote){
   if(!d || typeof d!=="object") return isRemote ? blank() : fresh();
   const o = blank();
   COLS.forEach(c => { if(Array.isArray(d[c])) o[c] = d[c].filter(x => x && x.id); });
+  /* Bereiche, die diese Version noch nicht kennt, bleiben erhalten und werden mit abgeglichen */
+  for(const k in d) if(!(k in o)) o[k] = Array.isArray(d[k]) ? d[k].filter(x => x && x.id) : d[k];
   o.remDone = obj(d.remDone); o.meta = obj(d.meta); o.tomb = obj(d.tomb);
   if(!isRemote){ /* der mitgelieferte Reminder bekommt eine feste Kennung, damit er auf zwei Geräten nicht doppelt entsteht */
     const old = o.reminders.find(r => r.text==="Dehnen" && r.id!=="dehnen");
@@ -51,9 +53,10 @@ let S = load();
 
 /* Jeder Eintrag bekommt beim Ändern einen Zeitstempel (meta), Gelöschtes einen Grabstein (tomb).
    Damit lassen sich zwei Stände Eintrag für Eintrag zusammenführen: der neuere gewinnt. */
+const allCols = d => Object.keys(d).filter(c => Array.isArray(d[c]));
 function flat(d){
   const m = {};
-  COLS.forEach(c => d[c].forEach(x => m[c+"/"+x.id] = JSON.stringify(x)));
+  allCols(d).forEach(c => d[c].forEach(x => m[c+"/"+x.id] = JSON.stringify(x)));
   for(const k in d.remDone) m["remdone/"+k] = JSON.stringify(d.remDone[k]);
   return m;
 }
@@ -78,10 +81,10 @@ function merge(A, B){
     if(!alive){ if(u>cut) out.tomb[k] = u; continue; }
     const i = k.indexOf("/"), col = k.slice(0,i), id = k.slice(i+1);
     if(col==="remdone") out.remDone[id] = JSON.parse(json);
-    else if(COLS.includes(col)) out[col].push(JSON.parse(json));
-    else continue;
+    else (out[col] || (out[col] = [])).push(JSON.parse(json));
     if(u) out.meta[k] = u;
   }
+  for(const src of [B, A]) for(const k in src) if(!(k in out)) out[k] = Array.isArray(src[k]) ? [] : src[k];
   return out;
 }
 const sorted = o => Object.keys(o).sort().map(k => [k, o[k]]);
@@ -173,7 +176,7 @@ function renderRems(){
   } else {
     $("#rems").innerHTML = rs.map(r => {
       const done = remIsDone(r,t), due = remDue(r), s = streak(r);
-      const meta = [r.time ? r.time+(due?" · fällig":"") : "", s>1 ? s+" Tage in Folge" : ""].filter(Boolean).join(" · ");
+      const meta = [r.time ? r.time+(due?" · fällig":"") : "", r.from&&r.until ? "Tag "+(dayDiff(t,r.from)+1)+" von "+(dayDiff(r.until,r.from)+1) : "", s>1 ? s+" in Folge" : ""].filter(Boolean).join(" · ");
       return `<div class="remcard${done?" done":""}${due?" due":""}" data-rid="${r.id}">
         <button class="check" data-ract="toggle" aria-label="${done?"Wieder öffnen":"Erledigt"}: ${esc(r.text)}">${checkSvg}</button>
         <button class="rbody" data-ract="edit"><span class="rt">${esc(r.text)}</span>${meta?`<span class="rm">${meta}</span>`:""}</button>
@@ -183,14 +186,31 @@ function renderRems(){
   const n = S.reminders.filter(remDue).length;
   $("#bHeute").hidden = !n; $("#bHeute").textContent = n;
 }
+const dayDiff = (a,b) => Math.round((parse(a)-parse(b))/864e5);
 function toggleRem(id){
-  const t = today(); const d = S.remDone[t] || (S.remDone[t] = {});
+  const t = today(), r = S.reminders.find(x => x.id===id);
+  if(r && r.ask && !remIsDone(r,t)){ askSheet(r, t); return; }
+  const d = S.remDone[t] || (S.remDone[t] = {});
   if(d[id]) delete d[id]; else d[id] = 1;
   commit();
+}
+/* Reminder mit Frage (ask): beim Abhaken einen Satz festhalten, gesammelt in r.log[Tag] */
+function askSheet(r, k){
+  const old = (r.log||{})[k] || "";
+  const done = text => { const y = S.reminders.find(q => q.id===r.id); if(!y) return closeSheet();
+    if(text) y.log = {...(y.log||{}), [k]:text}; else if(y.log && y.log[k]){ y.log = {...y.log}; delete y.log[k]; }
+    (S.remDone[k] || (S.remDone[k] = {}))[r.id] = 1; closeSheet(); commit(); };
+  openSheet(`
+    <div class="lbl">${esc(r.text)} · ${k===today() ? "heute" : fmtDate(k)}</div>
+    <textarea id="fAsk" class="short" placeholder="${esc(r.ask)}">${esc(old)}</textarea>
+    <div class="row"><button type="button" class="btn" id="fSkip">Nur abhaken</button><button type="submit" class="btn primary">Speichern</button></div>`,
+    () => { $("#fSkip").onclick = () => done(old); }, () => done($("#fAsk").value.trim()));
+  focusSoon("#fAsk");
 }
 function remSheet(r){
   const isNew = !r;
   const f = { text: r?r.text:"", time: r?r.time||"":"", days: r&&r.days ? [...r.days] : [0,1,2,3,4,5,6] };
+  const logKeys = r && r.log ? Object.keys(r.log).sort().reverse() : [];
   function draw(){
     openSheet(`
       <input type="text" id="fText" placeholder="Woran willst du denken?" value="${esc(f.text)}" autocomplete="off" enterkeyhint="done">
@@ -199,12 +219,14 @@ function remSheet(r){
         <span class="chip" aria-pressed="${!!f.time}"><input type="time" id="fTime" value="${esc(f.time)}" aria-label="Uhrzeit"></span>
       </div></div>
       <div><div class="lbl">Tage</div><div class="chips">${WEEK_ORDER.map(d => `<button type="button" class="chip" data-wd="${d}" aria-pressed="${f.days.includes(d)}">${WS[d]}</button>`).join("")}</div></div>
+      ${r && r.ask ? `<div><div class="lbl">Tagebuch · ${logKeys.length} ${logKeys.length===1?"Eintrag":"Einträge"}</div>${logKeys.length ? `<div class="rlog">${logKeys.map(k => `<button type="button" data-logk="${k}"><b>${fmtDate(k)}</b>${esc(r.log[k])}</button>`).join("")}</div>` : `<p class="hint">${esc(r.ask)} Beim Abhaken kannst du einen Satz dazu schreiben.</p>`}</div>` : ""}
       <div class="row">${isNew?"":'<button type="button" class="btn del" id="fDel">Löschen</button>'}<button type="submit" class="btn primary">${isNew?"Hinzufügen":"Speichern"}</button></div>`,
     host => {
       const keep = () => { f.text = $("#fText").value; draw(); };
       $("#fText").oninput = e => f.text = e.target.value;
       $("#noTime").onclick = () => { f.time = ""; keep(); };
       $("#fTime").onchange = e => { f.time = e.target.value; keep(); };
+      host.querySelectorAll("[data-logk]").forEach(b => b.onclick = () => askSheet(r, b.dataset.logk));
       host.querySelectorAll("[data-wd]").forEach(b => b.onclick = () => {
         const d = +b.dataset.wd; f.days = f.days.includes(d) ? f.days.filter(x => x!==d) : [...f.days,d]; keep(); });
       if($("#fDel")) $("#fDel").onclick = () => { S.reminders = S.reminders.filter(x => x.id!==r.id); closeSheet(); commit(); };
@@ -218,6 +240,22 @@ function remSheet(r){
     });
   }
   draw(); if(isNew) focusSoon("#fText");
+}
+
+/* ---------- Heute fürs Video: genau ein nächster Schritt ---------- */
+function todayVideo(){
+  return S.content.filter(x => cstage(x)==="aktiv" && !x.hold && nextStep(x))
+    .sort((a,b) => (a.pub||a.due||"9").localeCompare(b.pub||b.due||"9") || pct(b)-pct(a))[0];
+}
+function renderVid(){
+  const x = todayVideo(), el = $("#vidToday"); if(!el) return;
+  if(!x){ el.innerHTML = ""; return; }
+  const ns = nextStep(x), when = x.pub ? "erscheint "+fmtDay(x.pub) : x.due ? "bis "+fmtDay(x.due) : "ohne Termin";
+  el.innerHTML = `<div class="rem"><div class="remhead"><span class="lbl">Heute fürs Video</span><button class="link" data-vact="all">Alle Videos</button></div>
+    <div class="remcard" data-vid="${x.id}">
+      <button class="check" data-vact="step" aria-label="${ns.n} erledigt: ${esc(x.title)}">${checkSvg}</button>
+      <button class="rbody" data-vact="open"><span class="rt">${ns.n}: ${esc(x.title)}</span><span class="rm">${x.part?x.part+" % geschafft · ":""}${when} · Video zu ${pct(x)} % fertig</span></button>
+    </div></div>`;
 }
 
 /* ---------- Wochenfokus ---------- */
@@ -313,6 +351,30 @@ function weekStreak(){
   return n;
 }
 const dots = n => "●".repeat(n)+"○".repeat(3-n);
+/* Auswertung: rechnet sich selbst aus den eingetragenen Views.
+   Maßstab ist der Median. Eine Schätzung zählt nur, wenn beim Video ein Potenzial gesetzt wurde. */
+function insight(){
+  const ps = S.content.filter(x => cstage(x)==="gepostet" && x.views>0);
+  if(ps.length<3) return "";
+  const med = a => { const s = [...a].sort((x,y) => x-y), m = s.length>>1; return s.length%2 ? s[m] : Math.round((s[m-1]+s[m])/2); };
+  const nf = n => Math.round(n).toLocaleString("de-DE"), m = med(ps.map(x => x.views));
+  const fac = x => { const f = x.views/m; return f>=1.5 ? nf(f)+"-mal so viel wie üblich" : f<=0.67 ? "nur "+nf(f*100)+" % vom Üblichen" : "im üblichen Bereich"; };
+  const line = x => `<li><b>${nf(x.views)}</b> · ${esc(x.title)} <span class="muted">(${fac(x)})</span></li>`;
+  const by = [...ps].sort((a,b) => b.views-a.views);
+  const est = ps.filter(x => x.pot);
+  const verdict = x => x.pot===3 ? (x.views>=m ? 0 : 1) : x.pot===1 ? (x.views<=m ? 0 : -1) : (x.views>=m*3 ? -1 : x.views<=m/3 ? 1 : 0);
+  const over = est.filter(x => verdict(x)===1), under = est.filter(x => verdict(x)===-1);
+  let e;
+  if(est.length<3) e = `<ul class="klist"><li>Noch zu wenig Videos mit eigener Schätzung: ${est.length} von mindestens 3. Jedes neue Video zählt automatisch mit, sobald du Views einträgst.</li></ul>`;
+  else e = `<ul class="klist"><li><b>${est.length-over.length-under.length} von ${est.length}</b> Schätzungen lagen richtig.</li>
+    ${POTS.map(p => { const g = est.filter(x => x.pot===p.v); return g.length ? `<li>Potenzial „${p.n}“: ${g.length} ${g.length===1?"Video":"Videos"}, üblich ${nf(med(g.map(x => x.views)))} Views</li>` : ""; }).join("")}
+    ${over.length ? `<li>Überschätzt: ${over.map(x => esc(x.title)).join(" · ")}</li>` : ""}
+    ${under.length ? `<li>Unterschätzt: ${under.map(x => esc(x.title)).join(" · ")}</li>` : ""}</ul>`;
+  return `<details class="know" data-kid="auto"${ui.kopen==="auto"?" open":""}><summary><h3>Auswertung: Was bei dir läuft</h3><p>Rechnet sich von selbst aus deinen Views. Üblich sind bei dir ${nf(m)} Views pro Video.</p><span class="when">${ps.length} Videos ausgewertet</span></summary>
+    <h4>Am besten gelaufen</h4><ul class="klist">${by.slice(0,3).map(line).join("")}</ul>
+    <h4>Am schwächsten gelaufen</h4><ul class="klist">${by.slice(-3).reverse().map(line).join("")}</ul>
+    <h4>Deine Schätzung gegen das Ergebnis</h4>${e}</details>`;
+}
 function renderContent(){
   document.querySelectorAll("[data-cv]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cv===ui.cview));
   const el = $("#cView");
@@ -351,12 +413,12 @@ function renderContent(){
   }
   if(ui.cview==="wissen"){
     const ks = [...S.know].sort((a,b) => (a.order||0)-(b.order||0));
-    el.innerHTML = ks.length ? ks.map(k => `<details class="know" data-kid="${k.id}"${ui.kopen===k.id?" open":""}><summary><h3>${esc(k.title)}</h3><p>${esc(k.sum||"")}</p>${k.date?`<span class="when">Stand ${fmtDate(k.date)}</span>`:""}</summary>
+    el.innerHTML = insight() + (ks.length ? ks.map(k => `<details class="know" data-kid="${k.id}"${ui.kopen===k.id?" open":""}><summary><h3>${esc(k.title)}</h3><p>${esc(k.sum||"")}</p>${k.date?`<span class="when">Stand ${fmtDate(k.date)}</span>`:""}</summary>
       ${(k.sections||[]).map((sec,si) => `<h4>${esc(sec.h)}</h4><ul class="${sec.check?"klist kdo":"klist"}">${(sec.items||[]).map((it,ii) => sec.check
         ? `<li class="item${it.done?" done":""}"><button class="check" data-kact="${si}.${ii}" aria-label="${it.done?"Wieder öffnen":"Erledigt"}">${checkSvg}</button><span class="body"><span class="txt">${esc(it.t)}</span></span></li>`
         : `<li>${esc(it.t||it)}</li>`).join("")}</ul>`).join("")}
       ${k.src?`<p class="src">${esc(k.src)}</p>`:""}</details>`).join("")
-      : '<div class="empty">Hier landen Trends und deine Kanal-Analyse.</div>';
+      : '<div class="empty">Hier landen Trends und deine Kanal-Analyse.</div>');
     return;
   }
   const wk = monday(today()), g = goal(), p = postedIn(wk), st = weekStreak();
@@ -748,7 +810,7 @@ function render(){
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab===ui.tab));
   $("#add").hidden = ui.tab==="listen" && !!ui.list;
   renderRems();
-  if(ui.tab==="heute"){ renderFocus(); renderDates(); renderHeader(); if(ui.view==="day") renderDay(); else renderWeek(); }
+  if(ui.tab==="heute"){ renderFocus(); renderVid(); renderDates(); renderHeader(); if(ui.view==="day") renderDay(); else renderWeek(); }
   else if(ui.tab==="listen") renderLists();
   else if(ui.tab==="content") renderContent();
   else renderNotes();
@@ -763,6 +825,10 @@ $("#tab-heute").addEventListener("click", e => {
   const fa = e.target.closest("[data-fact]");
   if(fa){ const f = S.focus.find(x => x.id===fa.closest("[data-fid]").dataset.fid); if(!f) return;
     if(fa.dataset.fact==="toggle"){ f.done = !f.done; commit(); } else focusSheet(f); return; }
+  const va = e.target.closest("[data-vact]");
+  if(va){ if(va.dataset.vact==="all"){ ui.tab = "content"; ui.cview = "jetzt"; render(); scrollTo(0,0); return; }
+    const x = S.content.find(c => c.id===va.closest("[data-vid]").dataset.vid); if(!x) return;
+    if(va.dataset.vact==="step") doStep(x); else contentSheet(x); return; }
   const dc = e.target.closest("[data-did]");
   if(dc){ dateSheet(S.dates.find(x => x.id===dc.dataset.did)); return; }
   const r = e.target.closest("[data-ract]");
